@@ -22,10 +22,22 @@ const {
 } = await import('../src/engine/encounter-scene.js');
 import { isImageUploadEnabled, validateMythImage } from '../src/services/imageUpload.js';
 import {
+  REASON_EXPIRY_MS,
   firebaseReady,
+  buildReplyTree,
   canEditSubmission,
+  canOwnerDeleteSubmission,
   canParticipateInDiscussion,
+  canRemoveSubmission,
   filterAccountsByRole,
+  findUnseenRejections,
+  formatRemainingReasonTime,
+  getModerationEntryExpiryMs,
+  hasSubmissionChanges,
+  isModerationEntryExpired,
+  normalizeMythStatus,
+  pruneExpiredModerationReasons,
+  requiresModerationReason,
   resolveAccountRole,
   signInAsGuest,
   signInWithEmail,
@@ -54,6 +66,7 @@ import {
   coordinatesLabel,
   fallbackPhilippineRegion,
   filterSubmissionsByDate,
+  filterSubmissionsByStatus,
   formatAtmosphereSummary,
   kindLabel,
   locationLabel,
@@ -182,7 +195,11 @@ test('format helpers and Firebase error formatter produce expected labels', () =
   assert.equal(roleLabel('admin'), 'Admin');
   assert.equal(roleLabel('user'), 'Explorer');
   assert.equal(roleLabel('guest'), 'Guest');
-  assert.equal(statusLabel('needs_revision'), 'Needs revision');
+  assert.equal(statusLabel('approved'), 'Approved');
+  assert.equal(statusLabel('rejected'), 'Rejected');
+  assert.equal(statusLabel('needs_revision'), 'Rejected');
+  assert.equal(statusLabel('removed'), 'Removed');
+  assert.equal(statusLabel('pending'), 'Awaiting review');
   const genericPerm = formatFirebaseError({ code: 'permission-denied' });
   assert.match(genericPerm, /don’t have permission/i);
   assert.doesNotMatch(genericPerm, /Firestore|security rules|payload/i);
@@ -430,17 +447,268 @@ test('distance field and Firebase config files are valid', async () => {
   assert.match(rules, /request\.auth\.token\.email_verified == true/);
   assert.doesNotMatch(rules, /isAnonymous\(\)\s*&&\s*request\.resource\.data\.authorRole\s*==\s*'guest'/);
   assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow create:\s*if isRegisteredUser\(\)/);
-  assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow delete:\s*if \(isRegisteredUser\(\)/);
+  assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow delete:\s*if isAdmin\(\)[\s\S]*?isThreadRootAuthor/);
   assert.match(rules, /resource\.data\.status in \['pending', 'needs_revision', 'rejected'\]/);
+
+  const indexes = JSON.parse(await fs.readFile(path.join(rootDir, 'firestore.indexes.json'), 'utf8'));
+  assert.ok(
+    indexes.indexes.some(
+      (idx) =>
+        idx.collectionGroup === 'comments' &&
+        idx.fields.some((f) => f.fieldPath === 'rootId')
+    )
+  );
 });
 
-test('canEditSubmission allows pending, needs_revision, and rejected myths but blocks approved ones', () => {
+test('buildReplyTree supports endless nested replies and preserves children if a reply is deleted', () => {
+  const mk = (id, parentId, rootId, authorName, ts) => ({
+    id,
+    parentId,
+    rootId,
+    authorName,
+    createdAt: `2026-12-03T10:00:0${ts}.000Z`,
+  });
+  const replies = [
+    mk('r1', 'root', 'root', 'Juan', 1),
+    mk('r2', 'r1', 'root', 'Maria', 2),
+    mk('r3', 'r2', 'root', 'Pedro', 3),
+    mk('r4', 'r3', 'root', 'Liza', 4),
+    mk('r5', 'r4', 'root', 'Carlo', 5),
+  ];
+
+  const fullTree = buildReplyTree('root', replies);
+  assert.equal(fullTree.totalReplies, 5);
+  assert.equal(fullTree.childrenByParent.root[0].id, 'r1');
+  assert.equal(fullTree.childrenByParent.r1[0].id, 'r2');
+  assert.equal(fullTree.childrenByParent.r2[0].id, 'r3');
+  assert.equal(fullTree.childrenByParent.r3[0].id, 'r4');
+  assert.equal(fullTree.childrenByParent.r4[0].id, 'r5');
+
+  // Deleting middle reply r2 preserves r3 -> r4 -> r5 and re-attaches r3 cleanly to root.
+  const withoutR2 = buildReplyTree(
+    'root',
+    replies.filter((r) => r.id !== 'r2')
+  );
+  assert.equal(withoutR2.totalReplies, 4);
+  assert.deepEqual(
+    withoutR2.childrenByParent.root.map((r) => r.id),
+    ['r1', 'r3']
+  );
+  assert.equal(withoutR2.childrenByParent.root[1].parentDeleted, true);
+  assert.equal(withoutR2.childrenByParent.r3[0].id, 'r4');
+  assert.equal(withoutR2.childrenByParent.r4[0].id, 'r5');
+});
+
+test('canEditSubmission allows pending and rejected myths (and legacy needs_revision) but blocks approved ones', () => {
   assert.equal(canEditSubmission({ status: 'pending' }), true);
   assert.equal(canEditSubmission({ status: 'needs_revision' }), true);
   assert.equal(canEditSubmission({ status: 'rejected' }), true);
+  assert.equal(canEditSubmission({ status: 'removed' }), false);
   assert.equal(canEditSubmission({ status: 'approved' }), false);
   assert.equal(canEditSubmission(null), false);
   assert.equal(canEditSubmission({}), false);
+});
+
+test('submission removal gating, unified rejected status, required moderation reasons, and 24h auto-expiry work as expected', async () => {
+  assert.equal(normalizeMythStatus('approved'), 'approved');
+  assert.equal(normalizeMythStatus('rejected'), 'rejected');
+  assert.equal(normalizeMythStatus('needs_revision'), 'rejected');
+  assert.equal(normalizeMythStatus('removed'), 'removed');
+  assert.equal(normalizeMythStatus('unknown'), 'pending');
+
+  assert.equal(statusLabel('removed'), 'Removed');
+  assert.equal(REASON_EXPIRY_MS, 24 * 60 * 60 * 1000);
+
+  assert.equal(canRemoveSubmission({ status: 'pending' }), false);
+  assert.equal(canRemoveSubmission({ status: 'needs_revision' }), true);
+  assert.equal(canRemoveSubmission({ status: 'approved' }), true);
+  assert.equal(canRemoveSubmission({ status: 'rejected' }), true);
+  assert.equal(canRemoveSubmission({ status: 'removed' }), true);
+  assert.equal(canRemoveSubmission(null), false);
+
+  assert.equal(requiresModerationReason('rejected'), true);
+  assert.equal(requiresModerationReason('removed'), true);
+  assert.equal(requiresModerationReason('needs_revision'), false);
+  assert.equal(requiresModerationReason('approved'), false);
+  assert.equal(requiresModerationReason('pending'), false);
+
+  const unseenRejectedEntry = {
+    status: 'rejected',
+    note: 'Needs clearer provenance.',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    seenByOwnerAt: '',
+  };
+  assert.equal(getModerationEntryExpiryMs(unseenRejectedEntry, 'rejected'), null);
+  assert.equal(
+    isModerationEntryExpired(
+      unseenRejectedEntry,
+      'rejected',
+      Date.parse('2026-12-10T00:00:00.000Z')
+    ),
+    false
+  );
+
+  const seenAtIso = '2026-12-02T10:00:00.000Z';
+  const seenMs = Date.parse(seenAtIso);
+  const seenRejectedEntry = { ...unseenRejectedEntry, seenByOwnerAt: seenAtIso };
+  const olderActiveEntry = {
+    status: 'rejected',
+    note: 'Earlier feedback waiting to be seen.',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    seenByOwnerAt: '',
+  };
+  const approvalEntry = {
+    status: 'approved',
+    note: '',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    seenByOwnerAt: seenAtIso,
+  };
+
+  assert.equal(getModerationEntryExpiryMs(seenRejectedEntry, 'rejected'), seenMs + REASON_EXPIRY_MS);
+  assert.equal(isModerationEntryExpired(seenRejectedEntry, 'rejected', seenMs + REASON_EXPIRY_MS - 60000), false);
+  assert.equal(isModerationEntryExpired(seenRejectedEntry, 'rejected', seenMs + REASON_EXPIRY_MS), true);
+  assert.equal(getModerationEntryExpiryMs(olderActiveEntry, 'rejected'), null);
+  assert.equal(getModerationEntryExpiryMs(approvalEntry, 'approved'), null);
+
+  assert.equal(formatRemainingReasonTime(seenMs + 95 * 60000, seenMs), '1h 35m');
+  assert.equal(formatRemainingReasonTime(seenMs + 15 * 60000, seenMs), '15m');
+  assert.equal(formatRemainingReasonTime(seenMs + 2 * 60 * 60000, seenMs), '2h');
+  assert.equal(formatRemainingReasonTime(seenMs - 1000, seenMs), 'Expiring soon');
+
+  const mythWithExpiredAndActive = {
+    id: 'm-1',
+    status: 'rejected',
+    reviewNote: 'Needs clearer provenance.',
+    reasonSeenAt: seenAtIso,
+    feedbackHistory: [olderActiveEntry, seenRejectedEntry],
+  };
+
+  const beforeExpiry = pruneExpiredModerationReasons(
+    mythWithExpiredAndActive,
+    seenMs + REASON_EXPIRY_MS - 1000
+  );
+  assert.equal(beforeExpiry.changed, false);
+  assert.equal(beforeExpiry.feedbackHistory.length, 2);
+
+  const afterExpiry = pruneExpiredModerationReasons(
+    mythWithExpiredAndActive,
+    seenMs + REASON_EXPIRY_MS
+  );
+  assert.equal(afterExpiry.changed, true);
+  assert.equal(afterExpiry.feedbackHistory.length, 1);
+  assert.equal(afterExpiry.feedbackHistory[0].status, 'rejected');
+  assert.equal(afterExpiry.reviewNote, 'Earlier feedback waiting to be seen.');
+  assert.equal(mythWithExpiredAndActive.status, 'rejected');
+
+  const mythOnlyRejected = {
+    id: 'm-2',
+    status: 'removed',
+    reviewNote: 'Unverified source.',
+    reasonSeenAt: seenAtIso,
+    feedbackHistory: [{ status: 'removed', note: 'Unverified source.', seenByOwnerAt: seenAtIso }],
+  };
+  const clearedRejected = pruneExpiredModerationReasons(
+    mythOnlyRejected,
+    seenMs + REASON_EXPIRY_MS
+  );
+  assert.equal(clearedRejected.changed, true);
+  assert.deepEqual(clearedRejected.feedbackHistory, []);
+  assert.equal(clearedRejected.reviewNote, '');
+
+  const rules = await fs.readFile(path.join(rootDir, 'firestore.rules'), 'utf8');
+  assert.match(rules, /request\.resource\.data\.status in \['pending', 'approved', 'rejected', 'removed'\]/);
+  assert.match(rules, /reasonSeenAt/);
+  assert.match(rules, /resource\.data\.status in \['needs_revision', 'rejected'\]/);
+
+  const adminSource = await fs.readFile(
+    path.join(rootDir, 'src', 'components', 'AdminDashboardModal.jsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(
+    adminSource,
+    /Remove reason|Remove all reasons|Optional note for next decision|Request revision|needs_revision/
+  );
+});
+
+test('explorer rejection notifications, rectify change detection, and permanent delete rules work accurately', () => {
+  const explorer = { uid: 'u1', role: 'user', isAnonymous: false };
+  const guest = { uid: 'g1', role: 'guest', isAnonymous: true };
+  const other = { uid: 'u2', role: 'user', isAnonymous: false };
+
+  const rejectedMyth = {
+    id: 'myth-rej',
+    ownerId: 'u1',
+    status: 'rejected',
+    title: 'Bakunawa of Negros',
+    author: 'Maya',
+    type: 'sea',
+    region: 'Bacolod, Negros Occidental',
+    story: 'A serpent spirit rising between islands at dusk in Visayan lore.',
+    source: 'Oral account',
+    imageUrl: '',
+    lat: 10.677,
+    lng: 122.951,
+    reviewedAt: '2026-12-03T10:00:00.000Z',
+    reasonSeenAt: '',
+  };
+
+  assert.equal(canOwnerDeleteSubmission(rejectedMyth, explorer), true);
+  assert.equal(canOwnerDeleteSubmission(rejectedMyth, guest), false);
+  assert.equal(canOwnerDeleteSubmission(rejectedMyth, other), false);
+  assert.equal(canOwnerDeleteSubmission({ ...rejectedMyth, status: 'pending' }, explorer), false);
+  assert.equal(canOwnerDeleteSubmission({ ...rejectedMyth, status: 'approved' }, explorer), false);
+  assert.equal(canOwnerDeleteSubmission({ ...rejectedMyth, status: 'needs_revision' }, explorer), true);
+  assert.equal(canOwnerDeleteSubmission({ ...rejectedMyth, status: 'removed' }, explorer), false);
+
+  const sampleList = [
+    rejectedMyth,
+    { id: 'myth-pend', ownerId: 'u1', status: 'pending', createdAt: '2026-12-03T09:00:00.000Z' },
+    { id: 'myth-seen-fs', ownerId: 'u1', status: 'rejected', reasonSeenAt: '2026-12-03T11:00:00.000Z' },
+  ];
+  assert.deepEqual(
+    findUnseenRejections(sampleList, {}).map((m) => m.id),
+    ['myth-rej']
+  );
+  assert.deepEqual(
+    findUnseenRejections(sampleList, { 'myth-rej': '2026-12-03T10:00:00.000Z' }),
+    []
+  );
+  assert.deepEqual(
+    findUnseenRejections(
+      [{ ...rejectedMyth, reviewedAt: '2026-12-03T12:00:00.000Z' }],
+      { 'myth-rej': '2026-12-03T10:00:00.000Z' }
+    ).map((m) => m.id),
+    ['myth-rej']
+  );
+
+  assert.equal(
+    hasSubmissionChanges(rejectedMyth, {
+      title: '  Bakunawa of Negros  ',
+      author: 'Maya',
+      type: 'sea',
+      region: 'Bacolod, Negros Occidental',
+      story: 'A serpent spirit rising between islands at dusk in Visayan lore.',
+      source: 'Oral account',
+      imageUrl: '',
+      lat: 10.677,
+      lng: 122.951,
+    }),
+    false
+  );
+  assert.equal(
+    hasSubmissionChanges(rejectedMyth, {
+      ...rejectedMyth,
+      story: 'Expanded story text with verified historical context from Negros Occidental.',
+    }),
+    true
+  );
+  assert.equal(
+    hasSubmissionChanges(rejectedMyth, {
+      ...rejectedMyth,
+      region: 'Iloilo City, Western Visayas',
+    }),
+    true
+  );
 });
 
 test('canParticipateInDiscussion blocks guests and allows Explorers and Admins', () => {
@@ -513,10 +781,21 @@ test('all modals and confirmation dialogs are custom centered without browser wi
   assert.match(css, /\.confirm-overlay\s*\{/);
   assert.match(css, /#encounter-view\s*\{[\s\S]*margin:\s*auto/);
   assert.match(css, /#map\s*\{[^}]*left:\s*0;[^}]*width:\s*100vw/);
-  assert.doesNotMatch(css, /left:\s*(350|374)px/);
+  assert.doesNotMatch(css, /left:\s*(350|374|384|410)px/);
+  assert.doesNotMatch(css, /\.sidebar-hidden/);
+  assert.doesNotMatch(css, /calc\(50%\s*\+\s*165px\)/);
+  assert.match(css, /\.map-caption\s*\{[^}]*left:\s*50%/);
+  assert.match(css, /\.map-legend\s*\{[^}]*left:\s*24px/);
+
+  const appSource = await fs.readFile(path.join(srcRoot, 'App.jsx'), 'utf8');
+  assert.match(appSource, /\buseConfirm\b/);
+  assert.match(
+    appSource,
+    /const handleSignOut = async \(\) => \{[\s\S]*await confirm\([\s\S]*signOutUser\(\)/
+  );
 });
 
-test('filterSubmissionsByDate and paginateItems filter date ranges and paginate 10 items cleanly', () => {
+test('filterSubmissionsByDate and paginateItems filter date ranges and paginate cleanly', async () => {
   const mkDate = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh, 0, 0).toISOString();
   const sample = [
     { id: 'm1', createdAt: mkDate(2026, 12, 1, 9) },
@@ -561,6 +840,52 @@ test('filterSubmissionsByDate and paginateItems filter date ranges and paginate 
 
   const clampedLow = paginateItems(many, 0, 10);
   assert.equal(clampedLow.page, 1);
+
+  const userList = Array.from({ length: 12 }, (_, i) => ({ id: i + 1 }));
+  const subPage1 = paginateItems(userList, 1, 5);
+  assert.equal(subPage1.items.length, 5);
+  assert.equal(subPage1.totalPages, 3);
+  assert.equal(subPage1.startIndex, 0);
+  assert.equal(subPage1.endIndex, 5);
+
+  const subPage3 = paginateItems(userList, 3, 5);
+  assert.equal(subPage3.items.length, 2);
+  assert.equal(subPage3.items[0].id, 11);
+
+  const mixedSubmissions = [
+    { id: 's1', status: 'approved' },
+    { id: 's2', status: 'rejected' },
+    { id: 's3', status: 'pending' },
+    { id: 's4', status: 'approved' },
+    { id: 's5', status: 'rejected' },
+    { id: 's6', status: 'rejected' },
+    { id: 's7', status: 'rejected' },
+    { id: 's8', status: 'rejected' },
+    { id: 's9', status: 'rejected' },
+  ];
+  assert.equal(filterSubmissionsByStatus(mixedSubmissions, 'all').length, 9);
+  assert.deepEqual(
+    filterSubmissionsByStatus(mixedSubmissions, 'approved').map((s) => s.id),
+    ['s1', 's4']
+  );
+  const rejectedOnly = filterSubmissionsByStatus(mixedSubmissions, 'rejected');
+  assert.equal(rejectedOnly.length, 6);
+  const rejectedPage2 = paginateItems(rejectedOnly, 2, 5);
+  assert.equal(rejectedPage2.items.length, 1);
+  assert.equal(rejectedPage2.items[0].id, 's9');
+
+  const submissionsSource = await fs.readFile(
+    path.join(rootDir, 'src', 'components', 'SubmissionsModal.jsx'),
+    'utf8'
+  );
+  assert.match(submissionsSource, /const PAGE_SIZE = 5;/);
+  assert.match(submissionsSource, /filterSubmissionsByStatus\(items,\s*statusFilter\)/);
+  assert.match(submissionsSource, /paginateItems\(filteredItems,\s*page,\s*PAGE_SIZE\)/);
+  assert.match(submissionsSource, /All submissions/);
+  assert.match(submissionsSource, /Approved/);
+  assert.match(submissionsSource, /Rejected/);
+  assert.match(submissionsSource, /aria-label="Previous submissions page"/);
+  assert.match(submissionsSource, /aria-label="Next submissions page"/);
 });
 
 test('unconfigured Firebase rejects writes and has no demo backdoor fallback', async () => {
@@ -570,7 +895,7 @@ test('unconfigured Firebase rejects writes and has no demo backdoor fallback', a
   assert.deepEqual(await listApprovedMyths(), []);
   assert.deepEqual(await listStoryComments('manananggal'), {
     comments: [],
-    repliesByParent: {},
+    repliesByRoot: {},
     nextCursor: null,
     hasMore: false,
   });

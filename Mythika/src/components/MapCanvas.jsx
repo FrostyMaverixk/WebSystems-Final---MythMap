@@ -39,7 +39,6 @@ export const MapCanvas = forwardRef(function MapCanvas(
     filteredIds,
     highQuality,
     placingPin,
-    sidebarOpen = true,
     canWrite,
     windSpeed,
     waveHeight,
@@ -293,13 +292,13 @@ export const MapCanvas = forwardRef(function MapCanvas(
       <div id="vignette" aria-hidden="true" />
       <div id="grain" aria-hidden="true" />
 
-      <div className={`map-caption${sidebarOpen ? '' : ' sidebar-hidden'}`} aria-hidden="true">
+      <div className="map-caption" aria-hidden="true">
         <span>THE PHILIPPINE</span>
         <strong>Archipelago</strong>
         <span>AN EXPLORER’S COLLECTION</span>
       </div>
 
-      <div id="legend" className={`map-legend${sidebarOpen ? '' : ' sidebar-hidden'}`}>
+      <div id="legend" className="map-legend">
         <span><i className="land-dot" /> Land spirits</span>
         <span><i className="sea-dot" /> Sea creatures</span>
         <span><i className="community-dot" /> Community tales</span>

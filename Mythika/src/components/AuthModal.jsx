@@ -122,7 +122,7 @@ export function AuthModal({
           <div className="island island-two" />
           <div className="island island-three" />
           <div className="art-copy">
-            <span>MYTHS MAP</span>
+            <span>MYTHIKA</span>
             <h2>
               Where the islands
               <br />

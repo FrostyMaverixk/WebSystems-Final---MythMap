@@ -109,8 +109,8 @@ service cloud.firestore {
       allow update: if (
         isAdmin()
         && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['status', 'reviewNote', 'feedbackHistory', 'reviewedBy', 'reviewedAt', 'updatedAt'])
-        && request.resource.data.status in ['pending', 'approved', 'needs_revision', 'rejected']
+            .hasOnly(['status', 'reviewNote', 'feedbackHistory', 'reasonSeenAt', 'reviewedBy', 'reviewedAt', 'updatedAt'])
+        && request.resource.data.status in ['pending', 'approved', 'rejected', 'removed']
         && request.resource.data.get('reviewNote', '') is string
         && request.resource.data.get('reviewNote', '').size() <= 500
         && request.resource.data.get('feedbackHistory', []) is list
@@ -124,14 +124,35 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['title', 'author', 'story', 'lat', 'lng', 'type', 'region', 'source', 'imageUrl', 'status', 'updatedAt'])
         && isValidMythPayload(request.resource.data)
+      ) || (
+        isRegisteredUser()
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.status in ['needs_revision', 'rejected', 'removed']
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['reasonSeenAt', 'feedbackHistory', 'updatedAt'])
+        && request.resource.data.reasonSeenAt is string
+        && request.resource.data.reasonSeenAt.size() <= 40
+        && request.resource.data.get('feedbackHistory', []) is list
       );
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        || (
+          isRegisteredUser()
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.status in ['needs_revision', 'rejected']
+        );
     }
 
     // -------------------------------------------------------------------------
     // Per-Creature / Per-Story Discussions & Reviews
     // -------------------------------------------------------------------------
+    function isThreadRootAuthor(storyId, rootId) {
+      return isRegisteredUser()
+        && rootId is string
+        && exists(/databases/$(database)/documents/stories/$(storyId)/comments/$(rootId))
+        && get(/databases/$(database)/documents/stories/$(storyId)/comments/$(rootId)).data.authorUid == request.auth.uid;
+    }
+
     match /stories/{storyId} {
       match /comments/{commentId} {
         allow read: if true;
@@ -150,7 +171,12 @@ service cloud.firestore {
           && request.resource.data.body is string
           && request.resource.data.body.size() >= 1
           && request.resource.data.body.size() <= 1000
-          && (request.resource.data.parentId == null || request.resource.data.parentId is string);
+          && (
+            (request.resource.data.parentId == null && request.resource.data.get('rootId', null) == null)
+            || (request.resource.data.parentId is string && request.resource.data.get('rootId', null) is string)
+          )
+          && request.resource.data.get('replyToName', '') is string
+          && request.resource.data.get('replyToName', '').size() <= 40;
 
         allow update: if (
           isRegisteredUser()
@@ -165,7 +191,9 @@ service cloud.firestore {
           && request.resource.data.pinned is bool
         );
 
-        allow delete: if (isRegisteredUser() && resource.data.authorUid == request.auth.uid) || isAdmin();
+        allow delete: if isAdmin()
+          || (isRegisteredUser() && resource.data.authorUid == request.auth.uid)
+          || isThreadRootAuthor(storyId, resource.data.get('rootId', resource.data.get('parentId', null)));
       }
 
       match /reviews/{reviewUid} {

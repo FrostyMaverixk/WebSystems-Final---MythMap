@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminDashboardModal } from './components/AdminDashboardModal.jsx';
 import { AppHeader } from './components/AppHeader.jsx';
 import { AuthModal } from './components/AuthModal.jsx';
+import { useConfirm } from './components/ConfirmModal.jsx';
 import { DiscoverySidebar } from './components/DiscoverySidebar.jsx';
 import { EncounterModal } from './components/EncounterModal.jsx';
 import { HelpModal } from './components/HelpModal.jsx';
@@ -12,8 +13,10 @@ import { SubmissionsModal } from './components/SubmissionsModal.jsx';
 import { Toast } from './components/Toast.jsx';
 import { CREATURES, GALLERY_URL, hydrateCreaturesWithGallery } from './engine/config.js';
 import {
+  findUnseenRejections,
   firebaseReady,
   listApprovedMyths,
+  markSubmissionReasonsSeen,
   registerExplorer,
   resendVerificationEmail,
   resubmitMyth,
@@ -22,6 +25,7 @@ import {
   signOutUser,
   submitMyth,
   subscribeAuth,
+  subscribeMySubmissions,
   toggleBookmark,
 } from './services/api.js';
 import { getLunarPhase } from './services/externalApis.js';
@@ -38,7 +42,29 @@ function initialHighQuality() {
   return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function readSeenRejections(uid) {
+  if (!uid) return {};
+  try {
+    const raw = localStorage.getItem(`mythika-seen-rejections-${uid}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSeenRejections(uid, seenMap) {
+  if (!uid) return;
+  try {
+    localStorage.setItem(`mythika-seen-rejections-${uid}`, JSON.stringify(seenMap));
+  } catch {
+    // Optional preference
+  }
+}
+
 export default function App() {
+  const confirm = useConfirm();
   const mapRef = useRef(null);
   const toastTimerRef = useRef(null);
   const authBusyRef = useRef(false);
@@ -56,6 +82,8 @@ export default function App() {
 
   // Stories & filters
   const [communityMyths, setCommunityMyths] = useState([]);
+  const [mySubmissions, setMySubmissions] = useState([]);
+  const [seenRejections, setSeenRejections] = useState({});
   const [dataError, setDataError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -167,6 +195,53 @@ export default function App() {
 
   const canWrite = Boolean(user && !user.isAnonymous && ['user', 'admin'].includes(user.role));
   const bookmarksSet = useMemo(() => new Set(user?.bookmarks || []), [user?.bookmarks]);
+
+  useEffect(() => {
+    if (!firebaseReady || !canWrite || !user?.uid) {
+      setMySubmissions([]);
+      setSeenRejections({});
+      return undefined;
+    }
+    setSeenRejections(readSeenRejections(user.uid));
+    const unsubscribe = subscribeMySubmissions(
+      user.uid,
+      (list) => setMySubmissions(list),
+      () => {}
+    );
+    return () => unsubscribe();
+  }, [canWrite, user?.uid]);
+
+  const rejectedSubmissions = useMemo(
+    () => mySubmissions.filter((myth) => myth.status === 'rejected'),
+    [mySubmissions]
+  );
+
+  const unseenRejections = useMemo(
+    () => findUnseenRejections(mySubmissions, seenRejections),
+    [mySubmissions, seenRejections]
+  );
+
+  const markRejectionsSeen = useCallback(
+    (items) => {
+      if (!user?.uid || !Array.isArray(items) || items.length === 0) return;
+      setSeenRejections((prev) => {
+        const next = { ...prev };
+        for (const myth of items) {
+          if (!myth?.id) continue;
+          next[myth.id] = myth.reviewedAt || myth.updatedAt || myth.createdAt || 'rejected';
+        }
+        writeSeenRejections(user.uid, next);
+        return next;
+      });
+      markSubmissionReasonsSeen(items, user).catch(() => {});
+    },
+    [user]
+  );
+
+  const handleOpenSubmissions = useCallback(() => {
+    markRejectionsSeen(rejectedSubmissions);
+    setSubmissionsOpen(true);
+  }, [markRejectionsSeen, rejectedSubmissions]);
 
   const allStories = useMemo(
     () => [
@@ -370,10 +445,25 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    if (authBusyRef.current) return;
+    const confirmed = await confirm({
+      eyebrow: 'SIGN OUT',
+      title: 'Sign out of Mythika?',
+      message:
+        'Are you sure you want to sign out? You will return to Guest mode and need to sign back in to save stories, share myths, or join discussions.',
+      confirmLabel: 'Sign out',
+      cancelLabel: 'Stay signed in',
+      danger: true,
+    });
+    if (!confirmed) return;
+
     authBusyRef.current = true;
     setAuthBusy(true);
     try {
       setEncounterStory(null);
+      setPlacingPin(false);
+      setStatusOverride('');
+      setSavedOnly(false);
       guestAutoAttemptedRef.current = true;
       await signOutUser();
       setSelectedId(null);
@@ -468,7 +558,7 @@ export default function App() {
       showToast(
         wasPending
           ? 'Your pending story was updated.'
-          : 'Your revised story was resubmitted for administrator review.'
+          : 'Your rectified story was resent for administrator review.'
       );
       setSubmissionsOpen(true);
     } else {
@@ -498,7 +588,6 @@ export default function App() {
         filteredIds={filteredIds}
         highQuality={highQuality}
         placingPin={placingPin}
-        sidebarOpen={sidebarOpen}
         canWrite={canWrite}
         windSpeed={activeWeather?.windSpeed ?? null}
         waveHeight={activeMarine?.waveHeight ?? null}
@@ -547,9 +636,20 @@ export default function App() {
             <button
               id="submissions-btn"
               type="button"
-              onClick={() => setSubmissionsOpen(true)}
+              className={rejectedSubmissions.length > 0 ? 'has-alert' : undefined}
+              aria-label={
+                rejectedSubmissions.length > 0
+                  ? `My submissions (${rejectedSubmissions.length} rejected)`
+                  : 'My submissions'
+              }
+              onClick={handleOpenSubmissions}
             >
               My submissions
+              {rejectedSubmissions.length > 0 && (
+                <span className="submissions-alert-badge" aria-hidden="true">
+                  {rejectedSubmissions.length}
+                </span>
+              )}
             </button>
           )}
           {canWrite && user?.role === 'admin' && (
@@ -614,9 +714,53 @@ export default function App() {
       <SubmissionsModal
         isOpen={submissionsOpen}
         user={user}
+        liveSubmissions={mySubmissions}
         onEditResubmit={handleEditResubmit}
+        onToast={showToast}
         onClose={() => setSubmissionsOpen(false)}
       />
+
+      {canWrite && unseenRejections.length > 0 && !submissionsOpen && !mythFormState.open && (
+        <div id="rejection-notice" className="rejection-notice" role="alert">
+          <div className="rejection-notice-copy">
+            <p className="eyebrow">
+              {unseenRejections.length === 1 ? 'SUBMISSION REJECTED' : 'SUBMISSIONS REJECTED'}
+            </p>
+            <p className="rejection-notice-text">
+              {unseenRejections.length === 1 ? (
+                <>
+                  <strong>“{unseenRejections[0].title}”</strong> was rejected.
+                  {unseenRejections[0].reviewNote
+                    ? ` Reason: ${unseenRejections[0].reviewNote}`
+                    : ' Review the feedback to rectify and resend or delete it.'}
+                </>
+              ) : (
+                `${unseenRejections.length} of your submissions were rejected. Review the feedback to resend or delete them.`
+              )}
+            </p>
+          </div>
+          <div className="rejection-notice-actions">
+            <button
+              type="button"
+              className="accent-button"
+              onClick={() => {
+                markRejectionsSeen(unseenRejections);
+                setSubmissionsOpen(true);
+              }}
+            >
+              {unseenRejections.length === 1 ? 'Review submission' : 'Review submissions'}
+            </button>
+            <button
+              type="button"
+              className="rejection-notice-dismiss"
+              aria-label="Dismiss rejection notice"
+              onClick={() => markRejectionsSeen(unseenRejections)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
 
       <AdminDashboardModal
         isOpen={adminOpen}

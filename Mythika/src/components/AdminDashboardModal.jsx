@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
-import { useConfirm } from './ConfirmModal.jsx';
+import { useConfirm, useConfirmReason } from './ConfirmModal.jsx';
 import { DateRangeCalendar } from './DateRangeCalendar.jsx';
 import {
+  canRemoveSubmission,
   deleteAccountProfile,
   deleteMyth,
   filterAccountsByRole,
+  formatRemainingReasonTime,
+  getModerationEntryExpiryMs,
   listAccountsForAdmin,
   listAllMythsForAdmin,
+  pruneExpiredModerationReasons,
+  purgeExpiredModerationReasonsForAdmin,
+  requiresModerationReason,
   reviewMyth,
 } from '../services/api.js';
 import {
@@ -41,13 +47,14 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
   const [accountRoleFilter, setAccountRoleFilter] = useState('all');
   const [accountsPage, setAccountsPage] = useState(1);
 
-  const [notes, setNotes] = useState({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
 
   const containerRef = useModalFocusTrap(isOpen, onClose);
   const confirm = useConfirm();
+  const confirmWithReason = useConfirmReason();
 
   const loadAll = useCallback(async () => {
     if (!isOpen || user?.role !== 'admin') return;
@@ -58,13 +65,6 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
       const allAccounts = await listAccountsForAdmin(allMyths);
       setMyths(allMyths);
       setAccounts(allAccounts);
-      setNotes((prev) => {
-        const next = { ...prev };
-        for (const myth of allMyths) {
-          if (next[myth.id] === undefined) next[myth.id] = myth.reviewNote || '';
-        }
-        return next;
-      });
     } catch (err) {
       setError(err?.message || 'Could not load dashboard data.');
     } finally {
@@ -85,13 +85,35 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
     }
   }, [isOpen, loadAll]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || myths.length === 0) return undefined;
+    const hasExpired = myths.some((myth) => pruneExpiredModerationReasons(myth, nowMs).changed);
+    if (!hasExpired) return undefined;
+    let active = true;
+    purgeExpiredModerationReasonsForAdmin(myths, nowMs)
+      .then((cleaned) => {
+        if (active) setMyths(cleaned);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, myths, nowMs]);
+
   const dateFilteredMyths = useMemo(
     () => filterSubmissionsByDate(myths, dateRange),
     [myths, dateRange]
   );
 
   const counts = useMemo(() => {
-    const c = { pending: 0, needs_revision: 0, approved: 0, rejected: 0 };
+    const c = { pending: 0, approved: 0, rejected: 0, removed: 0 };
     for (const item of dateFilteredMyths) {
       if (Object.hasOwn(c, item.status)) c[item.status]++;
     }
@@ -149,51 +171,66 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
   };
 
   const handleDecision = async (myth, nextStatus) => {
-    const note = (notes[myth.id] ?? myth.reviewNote ?? '').trim();
-    if (nextStatus === 'needs_revision' && !note) {
-      onToast?.('Add a review note explaining what the contributor should revise.');
-      return;
+    let finalNote = '';
+
+    if (requiresModerationReason(nextStatus)) {
+      const reasonPrompts = {
+        rejected: {
+          eyebrow: 'REJECT SUBMISSION',
+          title: 'Reject submission',
+          message: `Reject “${myth.title}” and explain what needs to be fixed so the contributor can revise and resend it or delete it.`,
+          inputLabel: 'Reason for rejection / required changes (required)',
+          inputPlaceholder: 'Explain why this submission was rejected or what needs to be fixed…',
+          requiredMessage: 'Please provide a reason explaining why this submission was rejected.',
+          confirmLabel: 'Reject submission',
+          danger: true,
+        },
+        removed: {
+          eyebrow: 'REMOVE FROM ATLAS',
+          title: 'Remove published submission',
+          message: `Remove “${myth.title}” from the live atlas? The contributor will see your reason.`,
+          inputLabel: 'Reason for removal (required)',
+          inputPlaceholder: 'Explain why this accepted story is being removed from the live atlas…',
+          requiredMessage: 'Please provide a reason explaining why this published submission is being removed.',
+          confirmLabel: 'Remove from atlas',
+          danger: true,
+        },
+      };
+      const result = await confirmWithReason({
+        ...reasonPrompts[nextStatus],
+        initialValue: '',
+        required: true,
+      });
+      if (!result.confirmed) return;
+      finalNote = result.reason;
+    } else {
+      const isRestore = myth.status === 'removed';
+      const accepted = await confirm({
+        eyebrow: isRestore ? 'RESTORE STORY' : 'APPROVE STORY',
+        title: isRestore ? 'Restore & publish story' : 'Approve & publish story',
+        message: `Publish “${myth.title}” on the live atlas so all visitors can read it?`,
+        confirmLabel: isRestore ? 'Restore & publish' : 'Approve & publish',
+        danger: false,
+      });
+      if (!accepted) return;
     }
-
-    const promptConfig =
-      nextStatus === 'approved'
-        ? {
-            title: 'Approve & publish story',
-            message: `Publish “${myth.title}” on the live atlas so all visitors can read it?`,
-            confirmLabel: 'Approve & publish',
-            danger: false,
-          }
-        : nextStatus === 'needs_revision'
-        ? {
-            title: 'Request revision',
-            message: `Send “${myth.title}” back to the contributor with your revision note?`,
-            confirmLabel: 'Send revision request',
-            danger: false,
-          }
-        : {
-            title: 'Decline submission',
-            message: `Mark “${myth.title}” as declined? The contributor will still see any note you attached.`,
-            confirmLabel: 'Decline submission',
-            danger: true,
-          };
-
-    const accepted = await confirm(promptConfig);
-    if (!accepted) return;
 
     setBusyId(myth.id);
     try {
       await reviewMyth({
         mythId: myth.id,
         status: nextStatus,
-        reviewNote: note,
+        reviewNote: finalNote,
         adminUser: user,
       });
       const feedbackMsg =
         nextStatus === 'approved'
-          ? 'Story approved and added to the map.'
-          : nextStatus === 'needs_revision'
-          ? 'Marked as needs revision. The contributor can edit and resubmit.'
-          : 'Story declined. The contributor can see your review note.';
+          ? myth.status === 'removed'
+            ? 'Story restored and published on the map.'
+            : 'Story approved and added to the map.'
+          : nextStatus === 'removed'
+          ? 'Published submission removed from the map with your reason recorded.'
+          : 'Submission rejected. The contributor has been notified with your reason.';
       onToast?.(feedbackMsg);
       await Promise.all([loadAll(), onDataChanged?.()]);
     } catch (err) {
@@ -204,20 +241,24 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
   };
 
   const handleDeleteMyth = async (myth) => {
+    if (!['rejected', 'removed'].includes(myth.status)) {
+      onToast?.('Approve or reject the submission before deleting it.');
+      return;
+    }
     const accepted = await confirm({
-      title: 'Remove submission',
-      message: `Permanently remove “${myth.title}” from the atlas and submission history?`,
-      confirmLabel: 'Remove submission',
+      title: 'Permanently delete submission',
+      message: `Permanently delete “${myth.title}” from the atlas and submission history?`,
+      confirmLabel: 'Delete submission',
       danger: true,
     });
     if (!accepted) return;
     setBusyId(myth.id);
     try {
-      await deleteMyth(myth.id);
-      onToast?.('Submission removed.');
+      await deleteMyth(myth.id, myth);
+      onToast?.('Submission permanently deleted.');
       await Promise.all([loadAll(), onDataChanged?.()]);
     } catch (err) {
-      onToast?.(err?.message || 'Could not remove submission.');
+      onToast?.(err?.message || 'Could not delete submission.');
     } finally {
       setBusyId('');
     }
@@ -297,16 +338,16 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                 <span>Pending</span>
               </div>
               <div>
-                <strong>{counts.needs_revision}</strong>
-                <span>Needs revision</span>
-              </div>
-              <div>
                 <strong>{counts.approved}</strong>
-                <span>Published</span>
+                <span>Approved</span>
               </div>
               <div>
                 <strong>{counts.rejected}</strong>
-                <span>Declined</span>
+                <span>Rejected</span>
+              </div>
+              <div>
+                <strong>{counts.removed}</strong>
+                <span>Removed</span>
               </div>
             </div>
 
@@ -322,9 +363,9 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                   }}
                 >
                   <option value="pending">Awaiting review</option>
-                  <option value="needs_revision">Needs revision</option>
-                  <option value="approved">Published</option>
-                  <option value="rejected">Declined</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                  <option value="removed">Removed</option>
                   <option value="all">All statuses</option>
                 </select>
               </label>
@@ -409,8 +450,16 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                 paginatedMyths.items.map((myth) => {
                   const owner = accountById.get(myth.ownerId);
                   const isBusy = busyId === myth.id;
-                  const noteValue = notes[myth.id] ?? myth.reviewNote ?? '';
                   const isExpanded = expandedIds.has(myth.id);
+                  const pruned = pruneExpiredModerationReasons(myth, nowMs);
+                  const historyEntries = pruned.feedbackHistory;
+                  const hasStandaloneReviewNote = Boolean(
+                    pruned.reviewNote &&
+                      !historyEntries.some(
+                        (entry) =>
+                          String(entry?.note || '').trim() === String(pruned.reviewNote || '').trim()
+                      )
+                  );
 
                   return (
                     <article
@@ -474,74 +523,126 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                           <p className="review-story">{myth.story}</p>
                           {myth.source && <p className="story-meta">Source: {myth.source}</p>}
 
-                          {myth.feedbackHistory?.length > 0 && (
+                          {historyEntries.length > 0 && (
                             <div className="feedback-history">
                               <p className="feedback-history-title">Moderation history</p>
                               <ol className="feedback-timeline">
-                                {myth.feedbackHistory.map((entry, idx) => (
-                                  <li key={`${myth.id}-adm-hist-${idx}`}>
-                                    <div className="timeline-head">
-                                      <span className={`badge ${entry.status}`}>
-                                        {statusLabel(entry.status)}
-                                      </span>
-                                      <span>{entry.reviewerName || 'Administrator'}</span>
-                                      {entry.createdAt && <time>{dateTimeLabel(entry.createdAt)}</time>}
-                                    </div>
-                                    {entry.note && <p className="timeline-note">{entry.note}</p>}
-                                  </li>
-                                ))}
+                                {historyEntries.map((entry, idx) => {
+                                  const isTimedStatus =
+                                    entry.status === 'rejected' || entry.status === 'removed';
+                                  const expiresAtMs = isTimedStatus
+                                    ? getModerationEntryExpiryMs(entry, myth.status)
+                                    : null;
+                                  return (
+                                    <li key={`${myth.id}-adm-hist-${idx}`}>
+                                      <div className="timeline-head">
+                                        <span className={`badge ${entry.status}`}>
+                                          {statusLabel(entry.status)}
+                                        </span>
+                                        <span>{entry.reviewerName || 'Administrator'}</span>
+                                        {entry.createdAt && <time>{dateTimeLabel(entry.createdAt)}</time>}
+                                        {isTimedStatus && (
+                                          <span className="reason-timer-badge">
+                                            {expiresAtMs !== null
+                                              ? `Auto-removes in ${formatRemainingReasonTime(
+                                                  expiresAtMs,
+                                                  nowMs
+                                                )}`
+                                              : '24h timer starts once explorer views'}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {entry.note && <p className="timeline-note">{entry.note}</p>}
+                                    </li>
+                                  );
+                                })}
                               </ol>
                             </div>
                           )}
 
-                          <label className="review-label">
-                            Review note (max 500 chars)
-                            <textarea
-                              rows={2}
-                              maxLength={500}
-                              value={noteValue}
-                              placeholder="Context, requested edits, or reason for the contributor"
-                              onChange={(e) =>
-                                setNotes((prev) => ({ ...prev, [myth.id]: e.target.value }))
-                              }
-                            />
-                          </label>
+                          {hasStandaloneReviewNote && (
+                            <div className="review-note">
+                              <p style={{ margin: 0 }}>
+                                <strong>Latest reason:</strong> {pruned.reviewNote}
+                              </p>
+                              {['rejected', 'removed'].includes(myth.status) && (
+                                <p style={{ margin: '6px 0 0' }}>
+                                  <span className="reason-timer-badge">
+                                    {myth.reasonSeenAt && Number.isFinite(Date.parse(myth.reasonSeenAt))
+                                      ? `Auto-removes in ${formatRemainingReasonTime(
+                                          Date.parse(myth.reasonSeenAt) + 24 * 60 * 60 * 1000,
+                                          nowMs
+                                        )}`
+                                      : '24h timer starts once explorer views'}
+                                  </span>
+                                </p>
+                              )}
+                            </div>
+                          )}
 
                           <div className="record-actions">
-                            {myth.status !== 'approved' && (
-                              <button
-                                type="button"
-                                className="accent-button"
-                                disabled={isBusy}
-                                onClick={() => handleDecision(myth, 'approved')}
-                              >
-                                Approve
-                              </button>
+                            {myth.status === 'removed' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="accent-button"
+                                  disabled={isBusy}
+                                  onClick={() => handleDecision(myth, 'approved')}
+                                >
+                                  Restore & publish
+                                </button>
+                                <button
+                                  type="button"
+                                  className="remove-record"
+                                  disabled={isBusy}
+                                  onClick={() => handleDeleteMyth(myth)}
+                                >
+                                  Delete permanently
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                {myth.status !== 'approved' && (
+                                  <button
+                                    type="button"
+                                    className="accent-button"
+                                    disabled={isBusy}
+                                    onClick={() => handleDecision(myth, 'approved')}
+                                  >
+                                    Approve
+                                  </button>
+                                )}
+                                {myth.status !== 'rejected' && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleDecision(myth, 'rejected')}
+                                  >
+                                    Reject
+                                  </button>
+                                )}
+                                {canRemoveSubmission(myth) &&
+                                  (myth.status === 'approved' ? (
+                                    <button
+                                      type="button"
+                                      className="remove-record"
+                                      disabled={isBusy}
+                                      onClick={() => handleDecision(myth, 'removed')}
+                                    >
+                                      Remove submission
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="remove-record"
+                                      disabled={isBusy}
+                                      onClick={() => handleDeleteMyth(myth)}
+                                    >
+                                      Remove submission
+                                    </button>
+                                  ))}
+                              </>
                             )}
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleDecision(myth, 'needs_revision')}
-                            >
-                              Request revision
-                            </button>
-                            {myth.status !== 'rejected' && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleDecision(myth, 'rejected')}
-                              >
-                                Reject
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="remove-record"
-                              disabled={isBusy}
-                              onClick={() => handleDeleteMyth(myth)}
-                            >
-                              Remove submission
-                            </button>
                           </div>
                         </div>
                       )}

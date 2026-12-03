@@ -199,11 +199,12 @@ export function roleLabel(role) {
 export function statusLabel(status) {
   switch (status) {
     case 'approved':
-      return 'Published';
+      return 'Approved';
     case 'needs_revision':
-      return 'Needs revision';
     case 'rejected':
-      return 'Declined';
+      return 'Rejected';
+    case 'removed':
+      return 'Removed';
     default:
       return 'Awaiting review';
   }
@@ -263,6 +264,15 @@ export function filterSubmissionsByDate(items = [], { startDate = '', endDate = 
     if (start && key < start) return false;
     if (end && key > end) return false;
     return true;
+  });
+}
+
+export function filterSubmissionsByStatus(items = [], statusFilter = 'all') {
+  if (!Array.isArray(items)) return [];
+  if (!statusFilter || statusFilter === 'all') return items;
+  return items.filter((item) => {
+    const normalized = item?.status === 'needs_revision' ? 'rejected' : item?.status;
+    return normalized === statusFilter;
   });
 }
 

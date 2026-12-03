@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
+import { hasSubmissionChanges } from '../services/api.js';
 import {
   forwardGeocodePhilippineLocation,
   reverseGeocodeLocation,
@@ -45,6 +46,7 @@ export function MythFormModal({
 
   const isResubmitting = Boolean(editingMyth);
   const isEditingPending = editingMyth?.status === 'pending';
+  const isRectifyingRejected = isResubmitting && !isEditingPending;
   const initialLat = isResubmitting ? editingMyth.lat : location?.lat;
   const initialLng = isResubmitting ? editingMyth.lng : location?.lng;
   const activeLat = Number.isFinite(Number(pinLat)) ? Number(pinLat) : initialLat;
@@ -245,7 +247,7 @@ export function MythFormModal({
         trimmedRegion || fallbackPhilippineRegion(finalLat, finalLng)
       ).slice(0, 80);
 
-      await onSubmit({
+      const candidatePayload = {
         mythId: editingMyth?.id || null,
         title: title.trim(),
         author: author.trim(),
@@ -256,7 +258,14 @@ export function MythFormModal({
         lat: finalLat,
         lng: finalLng,
         imageUrl: imageUrl.trim(),
-      });
+      };
+
+      if (isRectifyingRejected && !hasSubmissionChanges(editingMyth, candidatePayload)) {
+        setFormError('Please update your submission to address the rejection reason before resending.');
+        return;
+      }
+
+      await onSubmit(candidatePayload);
     } catch (err) {
       setFormError(err?.message || 'Could not save your story.');
     } finally {
@@ -288,22 +297,22 @@ export function MythFormModal({
         <p className="eyebrow">
           {isEditingPending
             ? 'EDIT YOUR SUBMISSION'
-            : isResubmitting
-            ? 'REVISE YOUR SUBMISSION'
+            : isRectifyingRejected
+            ? 'RECTIFY & RESEND SUBMISSION'
             : 'ADD YOUR VOICE'}
         </p>
         <h2 id="myth-form-heading">
           {isEditingPending
             ? 'Edit pending myth'
-            : isResubmitting
-            ? 'Edit & resubmit myth'
+            : isRectifyingRejected
+            ? 'Fix & resend rejected myth'
             : 'Share a local myth'}
         </h2>
         <p className="panel-intro">
           {isEditingPending
             ? 'Update your story details while it is still awaiting administrator review.'
-            : isResubmitting
-            ? 'Address the administrator’s notes and resubmit. Your previous feedback timeline will remain attached.'
+            : isRectifyingRejected
+            ? 'Address the rejection reason below, update your submission, and resend it for administrator review.'
             : 'Keep a tale alive. Your story will appear on the map after an administrator reviews it.'}
         </p>
 
@@ -320,8 +329,13 @@ export function MythFormModal({
         </p>
 
         {isResubmitting && editingMyth.reviewNote && (
-          <p className="review-note form-review-note">
-            <strong>Latest reviewer note:</strong> {editingMyth.reviewNote}
+          <p
+            className={`${
+              isRectifyingRejected ? 'rejection-callout' : 'review-note'
+            } form-review-note`}
+          >
+            <strong>{isRectifyingRejected ? 'Rejection reason:' : 'Latest reviewer note:'}</strong>{' '}
+            {editingMyth.reviewNote}
           </p>
         )}
 
@@ -476,8 +490,8 @@ export function MythFormModal({
                 ? 'Submitting…'
                 : isEditingPending
                 ? 'Save changes ↗'
-                : isResubmitting
-                ? 'Resubmit for review ↗'
+                : isRectifyingRejected
+                ? 'Resend for review ↗'
                 : 'Submit for review ↗'}
             </button>
           </div>

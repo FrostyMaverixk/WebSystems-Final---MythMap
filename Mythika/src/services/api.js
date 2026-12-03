@@ -17,6 +17,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -40,7 +41,13 @@ export const REVIEW_CATEGORIES = Object.freeze([
 ]);
 
 const VALID_REVIEW_CATEGORIES = new Set(REVIEW_CATEGORIES.map((c) => c.value));
-const VALID_MYTH_STATUSES = new Set(['pending', 'approved', 'needs_revision', 'rejected']);
+const VALID_MYTH_STATUSES = new Set(['pending', 'approved', 'rejected', 'removed']);
+export const REASON_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+export function normalizeMythStatus(status) {
+  if (status === 'needs_revision') return 'rejected';
+  return VALID_MYTH_STATUSES.has(status) ? status : 'pending';
+}
 
 function ensureFirebase() {
   if (!firebaseReady || !auth || !db) {
@@ -182,11 +189,12 @@ function serializeMyth(snap) {
   const data = snap.data() || {};
   const history = Array.isArray(data.feedbackHistory)
     ? data.feedbackHistory.map((item) => ({
-        status: item.status || '',
+        status: item.status === 'needs_revision' ? 'rejected' : item.status || '',
         note: item.note || '',
         reviewerName: item.reviewerName || 'Administrator',
         reviewerRole: item.reviewerRole || 'admin',
         createdAt: toIso(item.createdAt),
+        seenByOwnerAt: toIso(item.seenByOwnerAt),
       }))
     : [];
   return {
@@ -202,8 +210,9 @@ function serializeMyth(snap) {
     source: data.source || '',
     imageUrl: data.imageUrl || '',
     ownerId: data.ownerId || '',
-    status: data.status || 'pending',
+    status: normalizeMythStatus(data.status || 'pending'),
     reviewNote: data.reviewNote || '',
+    reasonSeenAt: toIso(data.reasonSeenAt),
     reviewedBy: data.reviewedBy || '',
     reviewedAt: toIso(data.reviewedAt),
     feedbackHistory: history,
@@ -215,10 +224,13 @@ function serializeMyth(snap) {
 
 function serializeComment(snap) {
   const data = snap.data() || {};
+  const parentId = data.parentId ?? null;
   return {
     id: snap.id,
     storyId: data.storyId || '',
-    parentId: data.parentId ?? null,
+    parentId,
+    rootId: data.rootId ?? (parentId || null),
+    replyToName: data.replyToName || '',
     authorUid: data.authorUid || '',
     authorName: data.authorName || 'Explorer',
     authorRole: data.authorRole || 'guest',
@@ -506,15 +518,21 @@ export async function listApprovedMyths() {
 export async function listMySubmissions(uid) {
   ensureFirebase();
   const col = collection(db, 'myths');
+  const applyPrune = (myth) => {
+    const pruned = pruneExpiredModerationReasons(myth);
+    return pruned.changed
+      ? { ...myth, reviewNote: pruned.reviewNote, feedbackHistory: pruned.feedbackHistory }
+      : myth;
+  };
   try {
     const snap = await getDocs(
       query(col, where('ownerId', '==', uid), orderBy('createdAt', 'desc'))
     );
-    return snap.docs.map(serializeMyth);
+    return snap.docs.map(serializeMyth).map(applyPrune);
   } catch (error) {
     if (error?.code === 'failed-precondition') {
       const snap = await getDocs(query(col, where('ownerId', '==', uid)));
-      return sortByCreatedDesc(snap.docs.map(serializeMyth));
+      return sortByCreatedDesc(snap.docs.map(serializeMyth).map(applyPrune));
     }
     throw new Error(
       formatFirebaseError(error, 'Could not load your submissions.', {
@@ -555,6 +573,102 @@ export function canEditSubmission(myth) {
   return Boolean(myth && ['pending', 'needs_revision', 'rejected'].includes(myth.status));
 }
 
+export function canOwnerDeleteSubmission(myth, user) {
+  return Boolean(
+    myth &&
+      user &&
+      !user.isAnonymous &&
+      user.uid &&
+      myth.ownerId === user.uid &&
+      normalizeMythStatus(myth.status) === 'rejected'
+  );
+}
+
+export function findUnseenRejections(myths = [], seenMap = {}) {
+  if (!Array.isArray(myths)) return [];
+  return myths.filter((myth) => {
+    if (!myth || myth.status !== 'rejected') return false;
+    if (myth.reasonSeenAt) return false;
+    const stamp = myth.reviewedAt || myth.updatedAt || myth.createdAt || 'rejected';
+    return seenMap?.[myth.id] !== stamp;
+  });
+}
+
+export function hasSubmissionChanges(original, updated) {
+  if (!original || !updated) return true;
+  const textKeys = ['title', 'author', 'region', 'story', 'source', 'imageUrl'];
+  for (const key of textKeys) {
+    if (String(original[key] || '').trim() !== String(updated[key] || '').trim()) {
+      return true;
+    }
+  }
+  const origType = original.type === 'sea' ? 'sea' : 'land';
+  const nextType = updated.type === 'sea' ? 'sea' : 'land';
+  if (origType !== nextType) return true;
+
+  const origLat = Number(original.lat);
+  const nextLat = Number(updated.lat);
+  const origLng = Number(original.lng);
+  const nextLng = Number(updated.lng);
+  if (
+    Number.isFinite(origLat) &&
+    Number.isFinite(nextLat) &&
+    Math.abs(origLat - nextLat) > 1e-4
+  ) {
+    return true;
+  }
+  if (
+    Number.isFinite(origLng) &&
+    Number.isFinite(nextLng) &&
+    Math.abs(origLng - nextLng) > 1e-4
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function subscribeMySubmissions(uid, onUpdate, onError) {
+  if (!firebaseReady || !db || !uid) {
+    onUpdate?.([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(collection(db, 'myths'), where('ownerId', '==', uid)),
+    (snap) => {
+      const myths = sortByCreatedDesc(snap.docs.map(serializeMyth)).map((myth) => {
+        const pruned = pruneExpiredModerationReasons(myth);
+        return pruned.changed
+          ? { ...myth, reviewNote: pruned.reviewNote, feedbackHistory: pruned.feedbackHistory }
+          : myth;
+      });
+      onUpdate?.(myths);
+    },
+    (error) => {
+      onError?.(
+        formatFirebaseError(error, 'Could not load your submissions.', {
+          permission: 'Please sign in with a verified account to view your submissions.',
+        })
+      );
+    }
+  );
+}
+
+export async function deleteOwnRejectedSubmission(mythId, myth, user) {
+  if (!canOwnerDeleteSubmission(myth, user)) {
+    throw new Error('You can only permanently delete your own rejected submissions.');
+  }
+  ensureFirebase();
+  try {
+    await deleteDoc(doc(db, 'myths', mythId));
+  } catch (error) {
+    throw new Error(
+      formatFirebaseError(error, 'Could not delete your submission.', {
+        permission: 'Only the author can permanently delete a rejected submission.',
+      })
+    );
+  }
+}
+
 export async function resubmitMyth(mythId, user, data) {
   ensureFirebase();
   if (!user || user.isAnonymous || !['user', 'admin'].includes(user.role)) {
@@ -584,11 +698,13 @@ export async function listAllMythsForAdmin() {
   ensureFirebase();
   try {
     const snap = await getDocs(query(collection(db, 'myths'), orderBy('createdAt', 'desc')));
-    return snap.docs.map(serializeMyth);
+    const rawMyths = snap.docs.map(serializeMyth);
+    return await purgeExpiredModerationReasonsForAdmin(rawMyths);
   } catch (error) {
     if (error?.code === 'failed-precondition') {
       const snap = await getDocs(collection(db, 'myths'));
-      return sortByCreatedDesc(snap.docs.map(serializeMyth));
+      const rawMyths = sortByCreatedDesc(snap.docs.map(serializeMyth));
+      return await purgeExpiredModerationReasonsForAdmin(rawMyths);
     }
     throw new Error(
       formatFirebaseError(error, 'Could not load submissions.', {
@@ -598,12 +714,178 @@ export async function listAllMythsForAdmin() {
   }
 }
 
+export function canRemoveSubmission(myth) {
+  return Boolean(
+    myth && ['approved', 'rejected', 'removed'].includes(normalizeMythStatus(myth.status))
+  );
+}
+
+export function requiresModerationReason(status) {
+  return status === 'rejected' || status === 'removed';
+}
+
+export function getModerationEntryExpiryMs(entry, mythStatus = '') {
+  const entryStatus = entry?.status === 'needs_revision' ? 'rejected' : entry?.status;
+  if (!entry || (entryStatus !== 'rejected' && entryStatus !== 'removed')) {
+    return null;
+  }
+  const normalizedMythStatus = normalizeMythStatus(mythStatus);
+  const anchor =
+    entry.seenByOwnerAt ||
+    (['approved', 'pending'].includes(normalizedMythStatus) ? entry.createdAt : '');
+  if (!anchor) return null;
+  const startMs = Date.parse(anchor);
+  return Number.isFinite(startMs) ? startMs + REASON_EXPIRY_MS : null;
+}
+
+export function isModerationEntryExpired(entry, mythStatus = '', nowMs = Date.now()) {
+  const expiresAt = getModerationEntryExpiryMs(entry, mythStatus);
+  return expiresAt !== null && nowMs >= expiresAt;
+}
+
+export function pruneExpiredModerationReasons(myth, nowMs = Date.now()) {
+  const history = Array.isArray(myth?.feedbackHistory) ? myth.feedbackHistory : [];
+  const keptHistory = history.filter((entry) => !isModerationEntryExpired(entry, myth?.status, nowMs));
+  let changed = keptHistory.length !== history.length;
+  let nextReviewNote = String(myth?.reviewNote || '');
+
+  if (changed) {
+    let latestNote = '';
+    for (let i = keptHistory.length - 1; i >= 0; i--) {
+      const candidate = String(keptHistory[i]?.note || '').trim();
+      if (candidate) {
+        latestNote = candidate;
+        break;
+      }
+    }
+    nextReviewNote = latestNote;
+  } else if (
+    history.length === 0 &&
+    ['rejected', 'removed'].includes(myth?.status) &&
+    nextReviewNote &&
+    myth?.reasonSeenAt
+  ) {
+    const seenMs = Date.parse(myth.reasonSeenAt);
+    if (Number.isFinite(seenMs) && nowMs >= seenMs + REASON_EXPIRY_MS) {
+      nextReviewNote = '';
+      changed = true;
+    }
+  }
+
+  return {
+    changed,
+    reviewNote: nextReviewNote,
+    feedbackHistory: keptHistory,
+  };
+}
+
+export function formatRemainingReasonTime(expiresAtMs, nowMs = Date.now()) {
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) {
+    return 'Expiring soon';
+  }
+  const totalMinutes = Math.max(1, Math.ceil((expiresAtMs - nowMs) / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0) return `${minutes}m`;
+  if (minutes === 0) return `${hours}h`;
+  return `${hours}h ${minutes}m`;
+}
+
+export async function markSubmissionReasonsSeen(myths = [], user) {
+  if (!firebaseReady || !db || !user?.uid || user.isAnonymous || !Array.isArray(myths)) {
+    return;
+  }
+  const targets = myths.filter((myth) => {
+    if (!myth || myth.ownerId !== user.uid) return false;
+    if (!['rejected', 'removed'].includes(myth.status)) return false;
+    if (!myth.reasonSeenAt) return true;
+    return Array.isArray(myth.feedbackHistory)
+      ? myth.feedbackHistory.some(
+          (entry) =>
+            (entry?.status === 'rejected' || entry?.status === 'removed') && !entry.seenByOwnerAt
+        )
+      : false;
+  });
+  if (targets.length === 0) return;
+
+  const nowIso = new Date().toISOString();
+  await Promise.allSettled(
+    targets.map((myth) => {
+      const history = Array.isArray(myth.feedbackHistory) ? myth.feedbackHistory : [];
+      const updatedHistory = history.map((entry) =>
+        entry?.status === 'rejected' || entry?.status === 'removed'
+          ? { ...entry, seenByOwnerAt: entry.seenByOwnerAt || nowIso }
+          : entry
+      );
+      return updateDoc(doc(db, 'myths', myth.id), {
+        reasonSeenAt: myth.reasonSeenAt || nowIso,
+        feedbackHistory: updatedHistory,
+        updatedAt: serverTimestamp(),
+      });
+    })
+  );
+}
+
+export async function purgeExpiredModerationReasonsForAdmin(myths = [], nowMs = Date.now()) {
+  if (!Array.isArray(myths)) return [];
+  const updates = [];
+  const nextList = myths.map((myth) => {
+    const pruned = pruneExpiredModerationReasons(myth, nowMs);
+    if (!pruned.changed) return myth;
+    if (firebaseReady && db && myth?.id) {
+      updates.push(
+        updateDoc(doc(db, 'myths', myth.id), {
+          reviewNote: pruned.reviewNote,
+          feedbackHistory: pruned.feedbackHistory,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    return {
+      ...myth,
+      reviewNote: pruned.reviewNote,
+      feedbackHistory: pruned.feedbackHistory,
+    };
+  });
+  if (updates.length > 0) {
+    await Promise.allSettled(updates);
+  }
+  return nextList;
+}
+
 export async function reviewMyth({ mythId, status, reviewNote = '', adminUser }) {
   ensureFirebase();
   if (!VALID_MYTH_STATUSES.has(status)) {
-    throw new Error('Please choose Approve, Request revision, or Reject.');
+    throw new Error('Please choose a valid moderation decision.');
   }
+
+  if (status === 'approved') {
+    try {
+      await updateDoc(doc(db, 'myths', mythId), {
+        status: 'approved',
+        reviewNote: '',
+        reasonSeenAt: '',
+        reviewedBy: adminUser?.uid || '',
+        reviewedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { status: 'approved', note: '' };
+    } catch (error) {
+      throw new Error(
+        formatFirebaseError(error, 'Could not save moderation decision.', {
+          permission: 'Only Administrators can perform this action.',
+        })
+      );
+    }
+  }
+
   const cleanNote = String(reviewNote || '').trim();
+  if (requiresModerationReason(status) && !cleanNote) {
+    if (status === 'rejected') {
+      throw new Error('Please provide a reason explaining why this submission was rejected.');
+    }
+    throw new Error('Please provide a reason explaining why this published submission is being removed.');
+  }
   if (cleanNote.length > 500) {
     throw new Error('Review note must be 500 characters or fewer.');
   }
@@ -613,16 +895,21 @@ export async function reviewMyth({ mythId, status, reviewNote = '', adminUser })
     reviewerName: adminUser?.name || 'Administrator',
     reviewerRole: 'admin',
     createdAt: new Date().toISOString(),
+    seenByOwnerAt: '',
   };
+  const payload = {
+    status,
+    reviewNote: cleanNote,
+    feedbackHistory: arrayUnion(historyEntry),
+    reviewedBy: adminUser?.uid || '',
+    reviewedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (status === 'rejected' || status === 'removed') {
+    payload.reasonSeenAt = '';
+  }
   try {
-    await updateDoc(doc(db, 'myths', mythId), {
-      status,
-      reviewNote: cleanNote,
-      feedbackHistory: arrayUnion(historyEntry),
-      reviewedBy: adminUser?.uid || '',
-      reviewedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'myths', mythId), payload);
     return historyEntry;
   } catch (error) {
     throw new Error(
@@ -633,7 +920,10 @@ export async function reviewMyth({ mythId, status, reviewNote = '', adminUser })
   }
 }
 
-export async function deleteMyth(mythId) {
+export async function deleteMyth(mythId, myth = null) {
+  if (myth && !['rejected', 'removed'].includes(normalizeMythStatus(myth.status))) {
+    throw new Error('Only rejected or removed submissions can be permanently deleted.');
+  }
   ensureFirebase();
   try {
     await deleteDoc(doc(db, 'myths', mythId));
@@ -713,9 +1003,25 @@ export async function getStoryCommentCount(storyId) {
   }
 }
 
+export function buildReplyTree(rootId, flatReplies = []) {
+  const sorted = sortByCreatedAsc(flatReplies);
+  const byId = new Set(sorted.map((r) => r.id));
+  const childrenByParent = {};
+
+  for (const reply of sorted) {
+    const parentExists = reply.parentId === rootId || byId.has(reply.parentId);
+    const bucketKey = parentExists ? reply.parentId : rootId;
+    const node = parentExists ? reply : { ...reply, parentDeleted: true };
+    if (!childrenByParent[bucketKey]) childrenByParent[bucketKey] = [];
+    childrenByParent[bucketKey].push(node);
+  }
+
+  return { childrenByParent, totalReplies: sorted.length };
+}
+
 export async function listStoryComments(storyId, { pageSize = 20, cursor = null } = {}) {
   if (!firebaseReady || !db || !storyId) {
-    return { comments: [], repliesByParent: {}, nextCursor: null, hasMore: false };
+    return { comments: [], repliesByRoot: {}, nextCursor: null, hasMore: false };
   }
   const commentsCol = collection(db, 'stories', storyId, 'comments');
   try {
@@ -733,42 +1039,61 @@ export async function listStoryComments(storyId, { pageSize = 20, cursor = null 
     const comments = pageDocs.map(serializeComment);
     const nextCursor = hasMore ? pageDocs[pageDocs.length - 1] : null;
 
-    const repliesByParent = {};
+    const repliesByRoot = {};
     const parentIds = comments.map((c) => c.id);
     if (parentIds.length > 0) {
-      // pageSize <= 20 fits inside Firestore's `in` limit of 30 in a single query.
-      try {
-        const replySnap = await getDocs(
-          query(commentsCol, where('parentId', 'in', parentIds), orderBy('createdAt', 'asc'))
-        );
-        for (const rDoc of replySnap.docs) {
-          const reply = serializeComment(rDoc);
-          if (!repliesByParent[reply.parentId]) repliesByParent[reply.parentId] = [];
-          repliesByParent[reply.parentId].push(reply);
-        }
-      } catch (replyError) {
-        if (replyError?.code === 'failed-precondition') {
-          const replySnap = await getDocs(query(commentsCol, where('parentId', 'in', parentIds)));
-          for (const rDoc of replySnap.docs) {
-            const reply = serializeComment(rDoc);
-            if (!repliesByParent[reply.parentId]) repliesByParent[reply.parentId] = [];
-            repliesByParent[reply.parentId].push(reply);
+      // Query both rootId (all nested depths) and legacy parentId (older 1-level replies).
+      const fetchRepliesForField = async (field) => {
+        try {
+          return await getDocs(
+            query(commentsCol, where(field, 'in', parentIds), orderBy('createdAt', 'asc'))
+          );
+        } catch (replyError) {
+          if (replyError?.code === 'failed-precondition') {
+            return await getDocs(query(commentsCol, where(field, 'in', parentIds)));
           }
-          for (const key of Object.keys(repliesByParent)) {
-            repliesByParent[key] = sortByCreatedAsc(repliesByParent[key]);
-          }
-        } else {
           throw replyError;
         }
+      };
+
+      const [rootSnap, legacySnap] = await Promise.all([
+        fetchRepliesForField('rootId'),
+        fetchRepliesForField('parentId'),
+      ]);
+
+      const mergedById = new Map();
+      for (const rDoc of [...rootSnap.docs, ...legacySnap.docs]) {
+        if (!mergedById.has(rDoc.id)) {
+          mergedById.set(rDoc.id, serializeComment(rDoc));
+        }
+      }
+
+      for (const reply of sortByCreatedAsc([...mergedById.values()])) {
+        const rootKey = reply.rootId || reply.parentId;
+        if (!rootKey) continue;
+        if (!repliesByRoot[rootKey]) repliesByRoot[rootKey] = [];
+        repliesByRoot[rootKey].push(reply);
       }
     }
 
-    return { comments, repliesByParent, nextCursor, hasMore };
+    return { comments, repliesByRoot, nextCursor, hasMore };
   } catch (error) {
     if (error?.code === 'failed-precondition') {
       // Fallback if composite indexes are still deploying on a fresh project.
       const allSnap = await getDocs(commentsCol);
       const all = allSnap.docs.map(serializeComment);
+      const byId = new Map(all.map((item) => [item.id, item]));
+      const resolveRootId = (item) => {
+        if (item.rootId && byId.has(item.rootId)) return item.rootId;
+        let current = item;
+        const visited = new Set([current.id]);
+        while (current.parentId && byId.has(current.parentId) && !visited.has(current.parentId)) {
+          visited.add(current.parentId);
+          current = byId.get(current.parentId);
+        }
+        return !current.parentId ? current.id : item.rootId || item.parentId;
+      };
+
       const top = all
         .filter((c) => !c.parentId)
         .sort((a, b) => {
@@ -778,14 +1103,16 @@ export async function listStoryComments(storyId, { pageSize = 20, cursor = null 
       const offset = typeof cursor === 'number' ? cursor : 0;
       const slice = top.slice(offset, offset + pageSize);
       const sliceIds = new Set(slice.map((c) => c.id));
-      const repliesByParent = {};
-      for (const item of sortByCreatedAsc(all.filter((c) => c.parentId && sliceIds.has(c.parentId)))) {
-        if (!repliesByParent[item.parentId]) repliesByParent[item.parentId] = [];
-        repliesByParent[item.parentId].push(item);
+      const repliesByRoot = {};
+      for (const item of sortByCreatedAsc(all.filter((c) => c.parentId))) {
+        const rootKey = resolveRootId(item);
+        if (!sliceIds.has(rootKey)) continue;
+        if (!repliesByRoot[rootKey]) repliesByRoot[rootKey] = [];
+        repliesByRoot[rootKey].push({ ...item, rootId: rootKey });
       }
       return {
         comments: slice,
-        repliesByParent,
+        repliesByRoot,
         nextCursor: offset + pageSize < top.length ? offset + pageSize : null,
         hasMore: offset + pageSize < top.length,
       };
@@ -798,7 +1125,15 @@ export function canParticipateInDiscussion(user) {
   return Boolean(user?.uid && !user.isAnonymous && ['user', 'admin'].includes(user.role));
 }
 
-export async function createComment({ storyId, parentId = null, user, authorName, body }) {
+export async function createComment({
+  storyId,
+  parentId = null,
+  rootId = null,
+  replyToName = '',
+  user,
+  authorName,
+  body,
+}) {
   ensureFirebase();
   if (!canParticipateInDiscussion(user)) {
     throw new Error('Sign in as an Explorer or Administrator to post in the discussion.');
@@ -811,11 +1146,16 @@ export async function createComment({ storyId, parentId = null, user, authorName
   if (resolvedName.length < 2) {
     throw new Error('Display name must be at least 2 characters.');
   }
+  const resolvedParentId = parentId || null;
+  const resolvedRootId = resolvedParentId ? rootId || resolvedParentId : null;
+  const cleanReplyToName = resolvedParentId ? String(replyToName || '').trim().slice(0, 40) : '';
   const authorRole = user.role === 'admin' ? 'admin' : 'user';
   try {
     const ref = await addDoc(collection(db, 'stories', storyId, 'comments'), {
       storyId,
-      parentId: parentId || null,
+      parentId: resolvedParentId,
+      rootId: resolvedRootId,
+      replyToName: cleanReplyToName,
       authorUid: user.uid,
       authorName: resolvedName,
       authorRole,
@@ -828,7 +1168,9 @@ export async function createComment({ storyId, parentId = null, user, authorName
     return {
       id: ref.id,
       storyId,
-      parentId: parentId || null,
+      parentId: resolvedParentId,
+      rootId: resolvedRootId,
+      replyToName: cleanReplyToName,
       authorUid: user.uid,
       authorName: resolvedName,
       authorRole,
@@ -882,23 +1224,40 @@ export async function togglePinComment({ storyId, commentId, pinned }) {
   }
 }
 
-export async function deleteComment({ storyId, commentId, isTopLevel = false, isAdmin = false, currentUid = '' }) {
+export async function deleteComment({ storyId, commentId, isTopLevel = false }) {
   ensureFirebase();
   const commentsCol = collection(db, 'stories', storyId, 'comments');
   try {
     if (isTopLevel) {
-      const childSnap = await getDocs(query(commentsCol, where('parentId', '==', commentId)));
-      const batch = writeBatch(db);
-      batch.delete(doc(commentsCol, commentId));
-      for (const child of childSnap.docs) {
-        if (isAdmin || child.data()?.authorUid === currentUid) {
-          batch.delete(child.ref);
+      const [rootSnap, legacySnap] = await Promise.all([
+        getDocs(query(commentsCol, where('rootId', '==', commentId))),
+        getDocs(query(commentsCol, where('parentId', '==', commentId))),
+      ]);
+      const seen = new Set([commentId]);
+      const descendantRefs = [];
+      for (const child of [...rootSnap.docs, ...legacySnap.docs]) {
+        if (!seen.has(child.id)) {
+          seen.add(child.id);
+          descendantRefs.push(child.ref);
         }
       }
-      await batch.commit();
-    } else {
-      await deleteDoc(doc(commentsCol, commentId));
+
+      // Delete descendants first and the main thread comment last so Firestore
+      // root-author checks remain valid throughout every chunked batch.
+      const refsInDeleteOrder = [...descendantRefs, doc(commentsCol, commentId)];
+      const BATCH_LIMIT = 450;
+      for (let i = 0; i < refsInDeleteOrder.length; i += BATCH_LIMIT) {
+        const batch = writeBatch(db);
+        for (const ref of refsInDeleteOrder.slice(i, i + BATCH_LIMIT)) {
+          batch.delete(ref);
+        }
+        await batch.commit();
+      }
+      return { deletedCount: refsInDeleteOrder.length };
     }
+
+    await deleteDoc(doc(commentsCol, commentId));
+    return { deletedCount: 1 };
   } catch (error) {
     throw new Error(
       formatFirebaseError(error, 'Could not delete comment.', {
