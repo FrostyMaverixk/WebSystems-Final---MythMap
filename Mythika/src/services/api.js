@@ -215,10 +215,13 @@ function serializeMyth(snap) {
 
 function serializeComment(snap) {
   const data = snap.data() || {};
+  const parentId = data.parentId ?? null;
   return {
     id: snap.id,
     storyId: data.storyId || '',
-    parentId: data.parentId ?? null,
+    parentId,
+    rootId: data.rootId ?? (parentId || null),
+    replyToName: data.replyToName || '',
     authorUid: data.authorUid || '',
     authorName: data.authorName || 'Explorer',
     authorRole: data.authorRole || 'guest',
@@ -713,9 +716,25 @@ export async function getStoryCommentCount(storyId) {
   }
 }
 
+export function buildReplyTree(rootId, flatReplies = []) {
+  const sorted = sortByCreatedAsc(flatReplies);
+  const byId = new Set(sorted.map((r) => r.id));
+  const childrenByParent = {};
+
+  for (const reply of sorted) {
+    const parentExists = reply.parentId === rootId || byId.has(reply.parentId);
+    const bucketKey = parentExists ? reply.parentId : rootId;
+    const node = parentExists ? reply : { ...reply, parentDeleted: true };
+    if (!childrenByParent[bucketKey]) childrenByParent[bucketKey] = [];
+    childrenByParent[bucketKey].push(node);
+  }
+
+  return { childrenByParent, totalReplies: sorted.length };
+}
+
 export async function listStoryComments(storyId, { pageSize = 20, cursor = null } = {}) {
   if (!firebaseReady || !db || !storyId) {
-    return { comments: [], repliesByParent: {}, nextCursor: null, hasMore: false };
+    return { comments: [], repliesByRoot: {}, nextCursor: null, hasMore: false };
   }
   const commentsCol = collection(db, 'stories', storyId, 'comments');
   try {
@@ -733,42 +752,61 @@ export async function listStoryComments(storyId, { pageSize = 20, cursor = null 
     const comments = pageDocs.map(serializeComment);
     const nextCursor = hasMore ? pageDocs[pageDocs.length - 1] : null;
 
-    const repliesByParent = {};
+    const repliesByRoot = {};
     const parentIds = comments.map((c) => c.id);
     if (parentIds.length > 0) {
-      // pageSize <= 20 fits inside Firestore's `in` limit of 30 in a single query.
-      try {
-        const replySnap = await getDocs(
-          query(commentsCol, where('parentId', 'in', parentIds), orderBy('createdAt', 'asc'))
-        );
-        for (const rDoc of replySnap.docs) {
-          const reply = serializeComment(rDoc);
-          if (!repliesByParent[reply.parentId]) repliesByParent[reply.parentId] = [];
-          repliesByParent[reply.parentId].push(reply);
-        }
-      } catch (replyError) {
-        if (replyError?.code === 'failed-precondition') {
-          const replySnap = await getDocs(query(commentsCol, where('parentId', 'in', parentIds)));
-          for (const rDoc of replySnap.docs) {
-            const reply = serializeComment(rDoc);
-            if (!repliesByParent[reply.parentId]) repliesByParent[reply.parentId] = [];
-            repliesByParent[reply.parentId].push(reply);
+      // Query both rootId (all nested depths) and legacy parentId (older 1-level replies).
+      const fetchRepliesForField = async (field) => {
+        try {
+          return await getDocs(
+            query(commentsCol, where(field, 'in', parentIds), orderBy('createdAt', 'asc'))
+          );
+        } catch (replyError) {
+          if (replyError?.code === 'failed-precondition') {
+            return await getDocs(query(commentsCol, where(field, 'in', parentIds)));
           }
-          for (const key of Object.keys(repliesByParent)) {
-            repliesByParent[key] = sortByCreatedAsc(repliesByParent[key]);
-          }
-        } else {
           throw replyError;
         }
+      };
+
+      const [rootSnap, legacySnap] = await Promise.all([
+        fetchRepliesForField('rootId'),
+        fetchRepliesForField('parentId'),
+      ]);
+
+      const mergedById = new Map();
+      for (const rDoc of [...rootSnap.docs, ...legacySnap.docs]) {
+        if (!mergedById.has(rDoc.id)) {
+          mergedById.set(rDoc.id, serializeComment(rDoc));
+        }
+      }
+
+      for (const reply of sortByCreatedAsc([...mergedById.values()])) {
+        const rootKey = reply.rootId || reply.parentId;
+        if (!rootKey) continue;
+        if (!repliesByRoot[rootKey]) repliesByRoot[rootKey] = [];
+        repliesByRoot[rootKey].push(reply);
       }
     }
 
-    return { comments, repliesByParent, nextCursor, hasMore };
+    return { comments, repliesByRoot, nextCursor, hasMore };
   } catch (error) {
     if (error?.code === 'failed-precondition') {
       // Fallback if composite indexes are still deploying on a fresh project.
       const allSnap = await getDocs(commentsCol);
       const all = allSnap.docs.map(serializeComment);
+      const byId = new Map(all.map((item) => [item.id, item]));
+      const resolveRootId = (item) => {
+        if (item.rootId && byId.has(item.rootId)) return item.rootId;
+        let current = item;
+        const visited = new Set([current.id]);
+        while (current.parentId && byId.has(current.parentId) && !visited.has(current.parentId)) {
+          visited.add(current.parentId);
+          current = byId.get(current.parentId);
+        }
+        return !current.parentId ? current.id : item.rootId || item.parentId;
+      };
+
       const top = all
         .filter((c) => !c.parentId)
         .sort((a, b) => {
@@ -778,14 +816,16 @@ export async function listStoryComments(storyId, { pageSize = 20, cursor = null 
       const offset = typeof cursor === 'number' ? cursor : 0;
       const slice = top.slice(offset, offset + pageSize);
       const sliceIds = new Set(slice.map((c) => c.id));
-      const repliesByParent = {};
-      for (const item of sortByCreatedAsc(all.filter((c) => c.parentId && sliceIds.has(c.parentId)))) {
-        if (!repliesByParent[item.parentId]) repliesByParent[item.parentId] = [];
-        repliesByParent[item.parentId].push(item);
+      const repliesByRoot = {};
+      for (const item of sortByCreatedAsc(all.filter((c) => c.parentId))) {
+        const rootKey = resolveRootId(item);
+        if (!sliceIds.has(rootKey)) continue;
+        if (!repliesByRoot[rootKey]) repliesByRoot[rootKey] = [];
+        repliesByRoot[rootKey].push({ ...item, rootId: rootKey });
       }
       return {
         comments: slice,
-        repliesByParent,
+        repliesByRoot,
         nextCursor: offset + pageSize < top.length ? offset + pageSize : null,
         hasMore: offset + pageSize < top.length,
       };
@@ -798,7 +838,15 @@ export function canParticipateInDiscussion(user) {
   return Boolean(user?.uid && !user.isAnonymous && ['user', 'admin'].includes(user.role));
 }
 
-export async function createComment({ storyId, parentId = null, user, authorName, body }) {
+export async function createComment({
+  storyId,
+  parentId = null,
+  rootId = null,
+  replyToName = '',
+  user,
+  authorName,
+  body,
+}) {
   ensureFirebase();
   if (!canParticipateInDiscussion(user)) {
     throw new Error('Sign in as an Explorer or Administrator to post in the discussion.');
@@ -811,11 +859,16 @@ export async function createComment({ storyId, parentId = null, user, authorName
   if (resolvedName.length < 2) {
     throw new Error('Display name must be at least 2 characters.');
   }
+  const resolvedParentId = parentId || null;
+  const resolvedRootId = resolvedParentId ? rootId || resolvedParentId : null;
+  const cleanReplyToName = resolvedParentId ? String(replyToName || '').trim().slice(0, 40) : '';
   const authorRole = user.role === 'admin' ? 'admin' : 'user';
   try {
     const ref = await addDoc(collection(db, 'stories', storyId, 'comments'), {
       storyId,
-      parentId: parentId || null,
+      parentId: resolvedParentId,
+      rootId: resolvedRootId,
+      replyToName: cleanReplyToName,
       authorUid: user.uid,
       authorName: resolvedName,
       authorRole,
@@ -828,7 +881,9 @@ export async function createComment({ storyId, parentId = null, user, authorName
     return {
       id: ref.id,
       storyId,
-      parentId: parentId || null,
+      parentId: resolvedParentId,
+      rootId: resolvedRootId,
+      replyToName: cleanReplyToName,
       authorUid: user.uid,
       authorName: resolvedName,
       authorRole,
@@ -882,23 +937,40 @@ export async function togglePinComment({ storyId, commentId, pinned }) {
   }
 }
 
-export async function deleteComment({ storyId, commentId, isTopLevel = false, isAdmin = false, currentUid = '' }) {
+export async function deleteComment({ storyId, commentId, isTopLevel = false }) {
   ensureFirebase();
   const commentsCol = collection(db, 'stories', storyId, 'comments');
   try {
     if (isTopLevel) {
-      const childSnap = await getDocs(query(commentsCol, where('parentId', '==', commentId)));
-      const batch = writeBatch(db);
-      batch.delete(doc(commentsCol, commentId));
-      for (const child of childSnap.docs) {
-        if (isAdmin || child.data()?.authorUid === currentUid) {
-          batch.delete(child.ref);
+      const [rootSnap, legacySnap] = await Promise.all([
+        getDocs(query(commentsCol, where('rootId', '==', commentId))),
+        getDocs(query(commentsCol, where('parentId', '==', commentId))),
+      ]);
+      const seen = new Set([commentId]);
+      const descendantRefs = [];
+      for (const child of [...rootSnap.docs, ...legacySnap.docs]) {
+        if (!seen.has(child.id)) {
+          seen.add(child.id);
+          descendantRefs.push(child.ref);
         }
       }
-      await batch.commit();
-    } else {
-      await deleteDoc(doc(commentsCol, commentId));
+
+      // Delete descendants first and the main thread comment last so Firestore
+      // root-author checks remain valid throughout every chunked batch.
+      const refsInDeleteOrder = [...descendantRefs, doc(commentsCol, commentId)];
+      const BATCH_LIMIT = 450;
+      for (let i = 0; i < refsInDeleteOrder.length; i += BATCH_LIMIT) {
+        const batch = writeBatch(db);
+        for (const ref of refsInDeleteOrder.slice(i, i + BATCH_LIMIT)) {
+          batch.delete(ref);
+        }
+        await batch.commit();
+      }
+      return { deletedCount: refsInDeleteOrder.length };
     }
+
+    await deleteDoc(doc(commentsCol, commentId));
+    return { deletedCount: 1 };
   } catch (error) {
     throw new Error(
       formatFirebaseError(error, 'Could not delete comment.', {

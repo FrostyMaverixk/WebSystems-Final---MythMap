@@ -1,8 +1,8 @@
 {
-  "name": "myths-map",
+  "name": "mythika",
   "version": "3.0.0",
   "private": true,
-  "description": "Philippine Mythology Interactive Atlas — React 19 + Vite + Firebase Spark Plan.",
+  "description": "Mythika — Philippine Mythology Interactive Atlas (React 19 + Vite + Firebase Spark Plan).",
   "type": "module",
   "engines": {
     "node": ">=20"

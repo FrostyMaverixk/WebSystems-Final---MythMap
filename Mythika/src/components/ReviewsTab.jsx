@@ -22,6 +22,18 @@ const FILTER_CHIPS = [
 
 const CATEGORY_LABELS = Object.fromEntries(REVIEW_CATEGORIES.map((c) => [c.value, c.label]));
 
+function dedupeReviews(list = []) {
+  const seen = new Set();
+  const unique = [];
+  for (const item of list) {
+    const key = item?.authorUid || item?.id;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique;
+}
+
 export function ReviewsTab({
   storyId,
   user,
@@ -54,8 +66,9 @@ export function ReviewsTab({
       return;
     }
     if (Array.isArray(initialReviews)) {
-      setReviews(initialReviews);
-      const s = summarizeReviews(initialReviews);
+      const uniqueInitial = dedupeReviews(initialReviews);
+      setReviews(uniqueInitial);
+      const s = summarizeReviews(uniqueInitial);
       onSummaryChange?.({ average: s.average, count: s.count });
       return;
     }
@@ -63,9 +76,11 @@ export function ReviewsTab({
     setError('');
     try {
       const result = await listStoryReviews(storyId);
-      setReviews(result.reviews);
-      onReviewsChange?.(result.reviews);
-      onSummaryChange?.({ average: result.average, count: result.count });
+      const unique = dedupeReviews(result.reviews);
+      const summary = summarizeReviews(unique);
+      setReviews(unique);
+      onReviewsChange?.(unique);
+      onSummaryChange?.({ average: summary.average, count: summary.count });
     } catch (err) {
       setError(err.message || 'Could not load reviews.');
     } finally {
@@ -76,6 +91,9 @@ export function ReviewsTab({
   useEffect(() => {
     setFilterChip('all');
     setEditingOwn(false);
+  }, [storyId]);
+
+  useEffect(() => {
     loadReviews();
   }, [loadReviews]);
 
@@ -101,6 +119,7 @@ export function ReviewsTab({
 
   const visibleReviews = useMemo(() => {
     const filtered = reviews.filter((review) => {
+      if (editingOwn && canWrite && review.authorUid === user?.uid) return false;
       if (filterChip === 'admin') return review.authorRole === 'admin';
       if (filterChip === 'regional_variant') return review.category === 'regional_variant';
       if (filterChip === 'correction') return review.category === 'correction';
@@ -113,12 +132,13 @@ export function ReviewsTab({
       if (rankA !== rankB) return rankB - rankA;
       return (b.createdAt || '').localeCompare(a.createdAt || '');
     });
-  }, [reviews, filterChip]);
+  }, [reviews, filterChip, editingOwn, canWrite, user?.uid]);
 
   const updateList = (nextReviews) => {
-    setReviews(nextReviews);
-    onReviewsChange?.(nextReviews);
-    const nextSummary = summarizeReviews(nextReviews);
+    const unique = dedupeReviews(nextReviews);
+    setReviews(unique);
+    onReviewsChange?.(unique);
+    const nextSummary = summarizeReviews(unique);
     onSummaryChange?.({ average: nextSummary.average, count: nextSummary.count });
   };
 
@@ -136,9 +156,7 @@ export function ReviewsTab({
         feedback,
         existingReview: ownReview,
       });
-      const next = ownReview
-        ? reviews.map((r) => (r.authorUid === user.uid ? saved : r))
-        : [saved, ...reviews];
+      const next = [saved, ...reviews.filter((r) => r.authorUid !== saved.authorUid)];
       updateList(next);
       setEditingOwn(false);
       onToast?.(ownReview ? 'Your review was updated.' : 'Thank you — your review is published.');
@@ -307,25 +325,7 @@ export function ReviewsTab({
             </button>
           </div>
         </form>
-      ) : (
-        <div className="own-review-banner">
-          <span>
-            You rated this <strong>{ownReview.rating} ★</strong> ({CATEGORY_LABELS[ownReview.category] || ownReview.category}).
-          </span>
-          <div className="inline-actions">
-            <button type="button" onClick={() => setEditingOwn(true)}>
-              Edit
-            </button>
-            <button
-              type="button"
-              className="remove-record"
-              onClick={() => handleDelete(ownReview)}
-            >
-              Delete
-            </button>
-          </div>
-        </div>
-      )}
+      ) : null}
 
       {error && (
         <p className="form-error" role="alert">
@@ -336,11 +336,13 @@ export function ReviewsTab({
       {loading ? (
         <p className="empty-state">Loading reviews…</p>
       ) : visibleReviews.length === 0 ? (
-        <p className="empty-state">
-          {reviews.length === 0
-            ? 'No reviews yet. Be the first Explorer to share feedback on this legend.'
-            : 'No reviews match this filter.'}
-        </p>
+        editingOwn && reviews.length === 1 ? null : (
+          <p className="empty-state">
+            {reviews.length === 0
+              ? 'No reviews yet. Be the first Explorer to share feedback on this legend.'
+              : 'No reviews match this filter.'}
+          </p>
+        )
       ) : (
         <div className="reviews-list">
           {visibleReviews.map((review) => {
@@ -408,7 +410,7 @@ export function ReviewsTab({
                       className="link-action remove-record"
                       onClick={() => handleDelete(review)}
                     >
-                      Remove
+                      {isOwn ? 'Delete' : 'Remove'}
                     </button>
                   </div>
                 )}

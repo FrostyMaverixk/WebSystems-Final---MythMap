@@ -132,6 +132,13 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Per-Creature / Per-Story Discussions & Reviews
     // -------------------------------------------------------------------------
+    function isThreadRootAuthor(storyId, rootId) {
+      return isRegisteredUser()
+        && rootId is string
+        && exists(/databases/$(database)/documents/stories/$(storyId)/comments/$(rootId))
+        && get(/databases/$(database)/documents/stories/$(storyId)/comments/$(rootId)).data.authorUid == request.auth.uid;
+    }
+
     match /stories/{storyId} {
       match /comments/{commentId} {
         allow read: if true;
@@ -150,7 +157,12 @@ service cloud.firestore {
           && request.resource.data.body is string
           && request.resource.data.body.size() >= 1
           && request.resource.data.body.size() <= 1000
-          && (request.resource.data.parentId == null || request.resource.data.parentId is string);
+          && (
+            (request.resource.data.parentId == null && request.resource.data.get('rootId', null) == null)
+            || (request.resource.data.parentId is string && request.resource.data.get('rootId', null) is string)
+          )
+          && request.resource.data.get('replyToName', '') is string
+          && request.resource.data.get('replyToName', '').size() <= 40;
 
         allow update: if (
           isRegisteredUser()
@@ -165,7 +177,9 @@ service cloud.firestore {
           && request.resource.data.pinned is bool
         );
 
-        allow delete: if (isRegisteredUser() && resource.data.authorUid == request.auth.uid) || isAdmin();
+        allow delete: if isAdmin()
+          || (isRegisteredUser() && resource.data.authorUid == request.auth.uid)
+          || isThreadRootAuthor(storyId, resource.data.get('rootId', resource.data.get('parentId', null)));
       }
 
       match /reviews/{reviewUid} {

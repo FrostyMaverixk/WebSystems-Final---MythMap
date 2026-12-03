@@ -13,10 +13,10 @@ export function AppHeader({
 
   return (
     <header className="app-header">
-      <a href="/" className="brand" aria-label="Myths Map home" onClick={(e) => e.preventDefault()}>
+      <a href="/" className="brand" aria-label="Mythika home" onClick={(e) => e.preventDefault()}>
         <span className="brand-symbol" aria-hidden="true">✧</span>
         <span>
-          <strong>Myths Map</strong>
+          <strong>Mythika</strong>
           <small>TALES OF THE PHILIPPINE ISLES</small>
         </span>
       </a>

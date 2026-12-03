@@ -23,6 +23,7 @@ const {
 import { isImageUploadEnabled, validateMythImage } from '../src/services/imageUpload.js';
 import {
   firebaseReady,
+  buildReplyTree,
   canEditSubmission,
   canParticipateInDiscussion,
   filterAccountsByRole,
@@ -430,8 +431,56 @@ test('distance field and Firebase config files are valid', async () => {
   assert.match(rules, /request\.auth\.token\.email_verified == true/);
   assert.doesNotMatch(rules, /isAnonymous\(\)\s*&&\s*request\.resource\.data\.authorRole\s*==\s*'guest'/);
   assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow create:\s*if isRegisteredUser\(\)/);
-  assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow delete:\s*if \(isRegisteredUser\(\)/);
+  assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow delete:\s*if isAdmin\(\)[\s\S]*?isThreadRootAuthor/);
   assert.match(rules, /resource\.data\.status in \['pending', 'needs_revision', 'rejected'\]/);
+
+  const indexes = JSON.parse(await fs.readFile(path.join(rootDir, 'firestore.indexes.json'), 'utf8'));
+  assert.ok(
+    indexes.indexes.some(
+      (idx) =>
+        idx.collectionGroup === 'comments' &&
+        idx.fields.some((f) => f.fieldPath === 'rootId')
+    )
+  );
+});
+
+test('buildReplyTree supports endless nested replies and preserves children if a reply is deleted', () => {
+  const mk = (id, parentId, rootId, authorName, ts) => ({
+    id,
+    parentId,
+    rootId,
+    authorName,
+    createdAt: `2026-12-03T10:00:0${ts}.000Z`,
+  });
+  const replies = [
+    mk('r1', 'root', 'root', 'Juan', 1),
+    mk('r2', 'r1', 'root', 'Maria', 2),
+    mk('r3', 'r2', 'root', 'Pedro', 3),
+    mk('r4', 'r3', 'root', 'Liza', 4),
+    mk('r5', 'r4', 'root', 'Carlo', 5),
+  ];
+
+  const fullTree = buildReplyTree('root', replies);
+  assert.equal(fullTree.totalReplies, 5);
+  assert.equal(fullTree.childrenByParent.root[0].id, 'r1');
+  assert.equal(fullTree.childrenByParent.r1[0].id, 'r2');
+  assert.equal(fullTree.childrenByParent.r2[0].id, 'r3');
+  assert.equal(fullTree.childrenByParent.r3[0].id, 'r4');
+  assert.equal(fullTree.childrenByParent.r4[0].id, 'r5');
+
+  // Deleting middle reply r2 preserves r3 -> r4 -> r5 and re-attaches r3 cleanly to root.
+  const withoutR2 = buildReplyTree(
+    'root',
+    replies.filter((r) => r.id !== 'r2')
+  );
+  assert.equal(withoutR2.totalReplies, 4);
+  assert.deepEqual(
+    withoutR2.childrenByParent.root.map((r) => r.id),
+    ['r1', 'r3']
+  );
+  assert.equal(withoutR2.childrenByParent.root[1].parentDeleted, true);
+  assert.equal(withoutR2.childrenByParent.r3[0].id, 'r4');
+  assert.equal(withoutR2.childrenByParent.r4[0].id, 'r5');
 });
 
 test('canEditSubmission allows pending, needs_revision, and rejected myths but blocks approved ones', () => {
@@ -570,7 +619,7 @@ test('unconfigured Firebase rejects writes and has no demo backdoor fallback', a
   assert.deepEqual(await listApprovedMyths(), []);
   assert.deepEqual(await listStoryComments('manananggal'), {
     comments: [],
-    repliesByParent: {},
+    repliesByRoot: {},
     nextCursor: null,
     hasMore: false,
   });
