@@ -1687,15 +1687,6 @@ textarea {
   font-size: 11px;
   line-height: 1.6;
 }
-.guest-nickname-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.guest-nickname-row input {
-  padding: 8px 10px;
-  font-size: 11px;
-}
 .composer-actions {
   display: flex;
   justify-content: space-between;
@@ -1723,6 +1714,18 @@ textarea {
 .auth-prompt-card p {
   margin: 0 0 10px;
   line-height: 1.6;
+}
+.auth-prompt-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  margin: 0 0 4px;
+}
+.auth-prompt-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .role-pill {

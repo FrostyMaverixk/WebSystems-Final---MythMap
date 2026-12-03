@@ -1,3 +1,85 @@
+const PH_LOCATION_ANCHORS = Object.freeze([
+  { lat: 18.198, lng: 120.594, label: 'Laoag, Ilocos Norte' },
+  { lat: 17.613, lng: 121.727, label: 'Tuguegarao, Cagayan' },
+  { lat: 16.402, lng: 120.596, label: 'Baguio, Benguet' },
+  { lat: 17.434, lng: 121.773, label: 'Cabagan, Isabela' },
+  { lat: 16.043, lng: 120.333, label: 'Dagupan, Pangasinan' },
+  { lat: 15.486, lng: 120.966, label: 'Cabanatuan, Nueva Ecija' },
+  { lat: 15.759, lng: 121.560, label: 'Baler, Aurora' },
+  { lat: 15.028, lng: 120.693, label: 'San Fernando, Pampanga' },
+  { lat: 14.599, lng: 120.984, label: 'Manila, Metro Manila' },
+  { lat: 14.212, lng: 121.165, label: 'Calamba, Laguna' },
+  { lat: 13.937, lng: 121.617, label: 'Lucena, Quezon' },
+  { lat: 12.835, lng: 120.880, label: 'Sablayan, Occidental Mindoro' },
+  { lat: 13.412, lng: 121.180, label: 'Calapan, Oriental Mindoro' },
+  { lat: 9.835, lng: 118.738, label: 'Puerto Princesa, Palawan' },
+  { lat: 13.621, lng: 123.194, label: 'Naga, Camarines Sur' },
+  { lat: 13.139, lng: 123.744, label: 'Legazpi, Albay' },
+  { lat: 13.500, lng: 123.800, label: 'Lagonoy Gulf, Bicol Region' },
+  { lat: 12.371, lng: 123.625, label: 'Masbate, Bicol Region' },
+  { lat: 12.499, lng: 124.638, label: 'Catarman, Northern Samar' },
+  { lat: 11.244, lng: 125.004, label: 'Tacloban, Leyte' },
+  { lat: 11.585, lng: 122.751, label: 'Roxas, Capiz' },
+  { lat: 10.720, lng: 122.562, label: 'Iloilo City, Western Visayas' },
+  { lat: 10.677, lng: 122.951, label: 'Bacolod, Negros Occidental' },
+  { lat: 9.307, lng: 123.305, label: 'Dumaguete, Negros Oriental' },
+  { lat: 10.316, lng: 123.885, label: 'Cebu City, Central Visayas' },
+  { lat: 9.650, lng: 123.853, label: 'Tagbilaran, Bohol' },
+  { lat: 9.789, lng: 125.495, label: 'Surigao City, Caraga' },
+  { lat: 8.947, lng: 125.541, label: 'Butuan, Agusan del Norte' },
+  { lat: 8.599, lng: 125.915, label: 'Prosperidad, Agusan del Sur' },
+  { lat: 8.454, lng: 124.632, label: 'Cagayan de Oro, Northern Mindanao' },
+  { lat: 8.228, lng: 124.245, label: 'Iligan, Lanao del Norte' },
+  { lat: 8.003, lng: 124.293, label: 'Marawi, Lanao del Sur' },
+  { lat: 8.587, lng: 123.341, label: 'Dipolog, Zamboanga del Norte' },
+  { lat: 6.921, lng: 122.079, label: 'Zamboanga City, Zamboanga Peninsula' },
+  { lat: 7.224, lng: 124.246, label: 'Cotabato City, BARMM' },
+  { lat: 6.633, lng: 124.602, label: 'Isulan, Sultan Kudarat' },
+  { lat: 6.116, lng: 125.172, label: 'General Santos, SOCCSKSARGEN' },
+  { lat: 7.191, lng: 125.455, label: 'Davao City, Davao Region' },
+  { lat: 6.955, lng: 126.217, label: 'Mati, Davao Oriental' },
+  { lat: 6.052, lng: 121.002, label: 'Jolo, Sulu' },
+]);
+
+export function fallbackPhilippineRegion(lat, lng) {
+  if (lat === null || lat === undefined || lat === '' || lng === null || lng === undefined || lng === '') {
+    return 'Philippines';
+  }
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return 'Philippines';
+  const cosLat = Math.cos((numLat * Math.PI) / 180);
+  let best = PH_LOCATION_ANCHORS[0];
+  let bestDist = Infinity;
+  for (const anchor of PH_LOCATION_ANCHORS) {
+    const dist = Math.hypot(numLat - anchor.lat, (numLng - anchor.lng) * cosLat);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = anchor;
+    }
+  }
+  return best.label;
+}
+
+export function locationLabel(myth) {
+  const explicit = typeof myth?.region === 'string' ? myth.region.trim() : '';
+  if (explicit) return explicit;
+  if (
+    myth &&
+    myth.lat !== null &&
+    myth.lat !== undefined &&
+    myth.lat !== '' &&
+    myth.lng !== null &&
+    myth.lng !== undefined &&
+    myth.lng !== '' &&
+    Number.isFinite(Number(myth.lat)) &&
+    Number.isFinite(Number(myth.lng))
+  ) {
+    return fallbackPhilippineRegion(Number(myth.lat), Number(myth.lng));
+  }
+  return 'Philippines';
+}
+
 export function kindLabel(myth) {
   return myth?.type === 'sea' ? 'Sea deity' : 'Land spirit';
 }

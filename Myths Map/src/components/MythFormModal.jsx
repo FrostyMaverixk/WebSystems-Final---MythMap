@@ -6,7 +6,7 @@ import {
   uploadMythImage,
   validateMythImage,
 } from '../services/imageUpload.js';
-import { coordinatesLabel } from '../utils/format.js';
+import { fallbackPhilippineRegion } from '../utils/format.js';
 
 export function MythFormModal({
   isOpen,
@@ -63,7 +63,28 @@ export function MythFormModal({
       setStory(editingMyth.story || '');
       setSource(editingMyth.source || '');
       setImageUrl(editingMyth.imageUrl || '');
-      return undefined;
+      if (
+        editingMyth.region ||
+        !Number.isFinite(editingMyth.lat) ||
+        !Number.isFinite(editingMyth.lng)
+      ) {
+        return undefined;
+      }
+      const editController = new AbortController();
+      setGeoLoading(true);
+      reverseGeocodeLocation(editingMyth.lat, editingMyth.lng, { signal: editController.signal })
+        .then((detectedRegion) => {
+          if (!editController.signal.aborted && !regionTouchedRef.current) {
+            setRegion(detectedRegion || fallbackPhilippineRegion(editingMyth.lat, editingMyth.lng));
+          }
+        })
+        .finally(() => {
+          if (!editController.signal.aborted) setGeoLoading(false);
+        });
+      return () => {
+        editController.abort();
+        setGeoLoading(false);
+      };
     }
 
     setTitle('');
@@ -80,8 +101,8 @@ export function MythFormModal({
     setGeoLoading(true);
     reverseGeocodeLocation(location.lat, location.lng, { signal: controller.signal })
       .then((detectedRegion) => {
-        if (!controller.signal.aborted && detectedRegion && !regionTouchedRef.current) {
-          setRegion(detectedRegion);
+        if (!controller.signal.aborted && !regionTouchedRef.current) {
+          setRegion(detectedRegion || fallbackPhilippineRegion(location.lat, location.lng));
         }
       })
       .finally(() => {
@@ -151,7 +172,7 @@ export function MythFormModal({
         title: title.trim(),
         author: author.trim(),
         type,
-        region: region.trim(),
+        region: region.trim() || fallbackPhilippineRegion(Number(activeLat), Number(activeLng)),
         story: story.trim(),
         source: source.trim(),
         lat: Number(activeLat),
@@ -197,7 +218,11 @@ export function MythFormModal({
         </p>
 
         <p id="location-label" className="location-label">
-          Pinned at {coordinatesLabel({ lat: activeLat, lng: activeLng })}
+          Pinned near{' '}
+          {region.trim() ||
+            (geoLoading
+              ? 'Detecting city & region…'
+              : fallbackPhilippineRegion(activeLat, activeLng))}
         </p>
 
         {isResubmitting && editingMyth.reviewNote && (
@@ -241,10 +266,8 @@ export function MythFormModal({
           </div>
 
           <div className="label-row">
-            <label htmlFor="myth-region">
-              Region or place <span className="optional">(optional)</span>
-            </label>
-            {geoLoading && <span className="geo-hint">Detecting region…</span>}
+            <label htmlFor="myth-region">City / Region</label>
+            {geoLoading && <span className="geo-hint">Detecting city &amp; region…</span>}
           </div>
           <input
             id="myth-region"

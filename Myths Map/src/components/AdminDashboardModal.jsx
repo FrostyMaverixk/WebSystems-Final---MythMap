@@ -3,15 +3,16 @@ import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
 import {
   deleteAccountProfile,
   deleteMyth,
+  filterAccountsByRole,
   listAccountsForAdmin,
   listAllMythsForAdmin,
   reviewMyth,
 } from '../services/api.js';
 import {
-  coordinatesLabel,
   dateLabel,
   dateTimeLabel,
   kindLabel,
+  locationLabel,
   statusLabel,
 } from '../utils/format.js';
 
@@ -21,6 +22,7 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
   const [accounts, setAccounts] = useState([]);
   const [statusFilter, setStatusFilter] = useState('pending');
   const [ownerFilter, setOwnerFilter] = useState('');
+  const [accountRoleFilter, setAccountRoleFilter] = useState('all');
   const [notes, setNotes] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -54,6 +56,7 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
   useEffect(() => {
     if (isOpen) {
       setSection('stories');
+      setAccountRoleFilter('all');
       loadAll();
     }
   }, [isOpen, loadAll]);
@@ -84,6 +87,21 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
       return myth.ownerId === ownerFilter;
     });
   }, [myths, statusFilter, ownerFilter, accountById]);
+
+  const accountCounts = useMemo(() => {
+    let admin = 0;
+    let explorer = 0;
+    for (const account of accounts) {
+      if (account.role === 'admin') admin++;
+      else explorer++;
+    }
+    return { total: accounts.length, explorer, admin };
+  }, [accounts]);
+
+  const filteredAccounts = useMemo(
+    () => filterAccountsByRole(accounts, accountRoleFilter),
+    [accounts, accountRoleFilter]
+  );
 
   if (!isOpen) return null;
 
@@ -308,10 +326,7 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                       )}
 
                       <p className="review-story">{myth.story}</p>
-                      <p className="story-meta">
-                        {myth.region ? `${myth.region} · ` : ''}
-                        {coordinatesLabel(myth)}
-                      </p>
+                      <p className="story-meta">{locationLabel(myth)}</p>
                       {myth.source && <p className="story-meta">Source: {myth.source}</p>}
                       <p className="story-meta">
                         {owner
@@ -392,6 +407,36 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
           </section>
         ) : (
           <section id="dashboard-accounts" aria-label="Account directory">
+            <div className="admin-stats">
+              <div>
+                <strong>{accountCounts.total}</strong>
+                <span>Total</span>
+              </div>
+              <div>
+                <strong>{accountCounts.explorer}</strong>
+                <span>Explorers / Guests</span>
+              </div>
+              <div>
+                <strong>{accountCounts.admin}</strong>
+                <span>Administrators</span>
+              </div>
+            </div>
+
+            <div className="dashboard-filters">
+              <label>
+                Show accounts
+                <select
+                  id="admin-account-role"
+                  value={accountRoleFilter}
+                  onChange={(e) => setAccountRoleFilter(e.target.value)}
+                >
+                  <option value="all">All accounts ({accountCounts.total})</option>
+                  <option value="explorer">Explorers / Guests ({accountCounts.explorer})</option>
+                  <option value="admin">Administrators ({accountCounts.admin})</option>
+                </select>
+              </label>
+            </div>
+
             <div id="admin-accounts" className="review-list">
               {loading ? (
                 <p className="empty-state">Loading accounts…</p>
@@ -402,15 +447,23 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                     Try again
                   </button>
                 </div>
-              ) : accounts.length === 0 ? (
-                <p className="empty-state">No registered accounts found yet.</p>
+              ) : filteredAccounts.length === 0 ? (
+                <p className="empty-state">
+                  {accounts.length === 0
+                    ? 'No registered accounts found yet.'
+                    : 'No accounts in this role category yet.'}
+                </p>
               ) : (
-                accounts.map((account) => (
+                filteredAccounts.map((account) => (
                   <article key={account.uid} className="review-card">
                     <div className="story-card-heading">
                       <h3>{account.name}</h3>
                       <span className={`badge ${account.role === 'admin' ? 'approved' : ''}`}>
-                        {account.role === 'admin' ? 'Administrator' : 'Explorer'}
+                        {account.role === 'admin'
+                          ? 'Administrator'
+                          : account.role === 'guest'
+                          ? 'Guest'
+                          : 'Explorer'}
                       </span>
                     </div>
                     <p className="story-meta">

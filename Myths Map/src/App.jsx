@@ -50,6 +50,7 @@ export default function App() {
   // Auth & session
   const [user, setUser] = useState(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState('signin');
   const [authPromptMessage, setAuthPromptMessage] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
 
@@ -271,8 +272,9 @@ export default function App() {
     mapRef.current?.fitCameraToWorld();
   }, []);
 
-  const handleRequireAuth = useCallback((message = '') => {
+  const handleRequireAuth = useCallback((message = '', mode = 'signin') => {
     setAuthPromptMessage(message);
+    setAuthModalMode(mode === 'register' ? 'register' : 'signin');
     setAuthModalOpen(true);
   }, []);
 
@@ -357,7 +359,7 @@ export default function App() {
       setUser(guest);
       setAuthModalOpen(false);
       setAuthPromptMessage('');
-      showToast('Welcome, guest. Explore stories and join creature discussions.');
+      showToast('Welcome, guest. Explore stories, live atmosphere, and 3D encounters.');
       refreshCommunityMyths();
     } finally {
       authBusyRef.current = false;
@@ -576,6 +578,7 @@ export default function App() {
 
       <AuthModal
         isOpen={authModalOpen}
+        initialMode={authModalMode}
         initialMessage={authPromptMessage}
         canDismiss={true}
         isGuest={Boolean(user?.isAnonymous)}

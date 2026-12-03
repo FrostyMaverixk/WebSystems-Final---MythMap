@@ -4,6 +4,7 @@ import { firebaseReady } from '../services/firebase.js';
 
 export function AuthModal({
   isOpen,
+  initialMode = 'signin',
   initialMessage,
   canDismiss,
   isGuest = false,
@@ -15,7 +16,6 @@ export function AuthModal({
   onClose,
 }) {
   const [mode, setMode] = useState('signin'); // 'signin' | 'register'
-  const [role, setRole] = useState('user');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -26,12 +26,13 @@ export function AuthModal({
 
   useEffect(() => {
     if (isOpen) {
+      setMode(initialMode === 'register' ? 'register' : 'signin');
       setError('');
       setNotice('');
       setNeedsVerification(false);
       setPassword('');
     }
-  }, [isOpen, initialMessage]);
+  }, [isOpen, initialMode, initialMessage]);
 
   const containerRef = useModalFocusTrap(isOpen, onClose, { allowEscape: Boolean(canDismiss) });
   if (!isOpen) return null;
@@ -46,7 +47,6 @@ export function AuthModal({
         const result = await onRegister({ name: name.trim(), email: email.trim(), password });
         if (result?.verificationRequired) {
           setMode('signin');
-          setRole('user');
           setName('');
           setPassword('');
           setNotice(
@@ -55,7 +55,7 @@ export function AuthModal({
           return;
         }
       } else {
-        await onSignIn({ email: email.trim(), password, expectedRole: role });
+        await onSignIn({ email: email.trim(), password });
       }
       setPassword('');
     } catch (err) {
@@ -156,8 +156,8 @@ export function AuthModal({
             {initialMessage
               ? initialMessage
               : mode === 'register'
-              ? 'Create an Explorer account to save favorites, rate legends, and submit local myths.'
-              : 'Sign in to save your favorite tales, write reviews, and share a story of your own.'}
+              ? 'Create an Explorer account to save favorites, join discussions, rate legends, and submit local myths.'
+              : 'Sign in to save your favorite tales, join discussions, write reviews, and share a story of your own.'}
           </p>
 
           {!firebaseReady && (
@@ -195,20 +195,7 @@ export function AuthModal({
           </div>
 
           <form id="login-form" onSubmit={handleSubmit}>
-            {mode === 'signin' ? (
-              <>
-                <label htmlFor="role-select">I’m signing in as</label>
-                <select
-                  id="role-select"
-                  name="role"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                >
-                  <option value="user">Explorer / User</option>
-                  <option value="admin">Administrator</option>
-                </select>
-              </>
-            ) : (
+            {mode === 'register' && (
               <>
                 <label htmlFor="register-name">Display name</label>
                 <input
@@ -318,7 +305,7 @@ export function AuthModal({
           </button>
 
           <p className="guest-note">
-            No account needed. Browse every published story and join creature discussion threads.
+            No account needed. Browse every published story, live weather, and 3D creature encounters.
           </p>
         </div>
       </section>

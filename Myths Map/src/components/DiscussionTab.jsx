@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  canParticipateInDiscussion,
   createComment,
   deleteComment,
   listStoryComments,
@@ -10,16 +11,7 @@ import { firebaseReady } from '../services/firebase.js';
 import { dateTimeLabel, roleLabel } from '../utils/format.js';
 
 const COOLDOWN_SECONDS = 10;
-const GUEST_NAME_KEY = 'myths-map-guest-name';
 const MAX_COMMENT_LENGTH = 1000;
-
-function readSavedGuestName() {
-  try {
-    return localStorage.getItem(GUEST_NAME_KEY) || 'Guest Explorer';
-  } catch {
-    return 'Guest Explorer';
-  }
-}
 
 export function DiscussionTab({
   storyId,
@@ -37,7 +29,6 @@ export function DiscussionTab({
   const [error, setError] = useState('');
 
   // Top-level composer
-  const [guestName, setGuestName] = useState(readSavedGuestName);
   const [body, setBody] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [cooldown, setCooldown] = useState(0);
@@ -52,7 +43,8 @@ export function DiscussionTab({
   const [editBody, setEditBody] = useState('');
   const [editSubmitting, setEditSubmitting] = useState(false);
 
-  const isAdmin = user?.role === 'admin';
+  const canWrite = canParticipateInDiscussion(user);
+  const isAdmin = Boolean(canWrite && user?.role === 'admin');
 
   // Cooldown countdown timer
   useEffect(() => {
@@ -116,19 +108,13 @@ export function DiscussionTab({
     }
   };
 
-  const persistGuestName = (value) => {
-    setGuestName(value);
-    try {
-      localStorage.setItem(GUEST_NAME_KEY, value);
-    } catch {
-      // Optional preference
-    }
-  };
-
   const handlePostTopLevel = async (event) => {
     event.preventDefault();
-    if (!user?.uid) {
-      onRequireAuth?.('Continue as a Guest or sign in to post in the discussion.');
+    if (!canWrite) {
+      onRequireAuth?.(
+        'Create a free Explorer account or sign in to post in the discussion.',
+        'register'
+      );
       return;
     }
     if (cooldown > 0 || submitting) return;
@@ -139,7 +125,7 @@ export function DiscussionTab({
         storyId,
         parentId: null,
         user,
-        authorName: user.role === 'guest' ? guestName : user.name,
+        authorName: user.name,
         body,
       });
       setComments((prev) => {
@@ -160,8 +146,8 @@ export function DiscussionTab({
 
   const handlePostReply = async (event, parentId) => {
     event.preventDefault();
-    if (!user?.uid) {
-      onRequireAuth?.('Continue as a Guest or sign in to reply.');
+    if (!canWrite) {
+      onRequireAuth?.('Create a free Explorer account or sign in to reply.', 'register');
       return;
     }
     if (cooldown > 0 || replySubmitting) return;
@@ -172,7 +158,7 @@ export function DiscussionTab({
         storyId,
         parentId,
         user,
-        authorName: user.role === 'guest' ? guestName : user.name,
+        authorName: user.name,
         body: replyBody,
       });
       setRepliesByParent((prev) => ({
@@ -294,23 +280,8 @@ export function DiscussionTab({
 
   return (
     <div className="reader-tab-section">
-      {user?.uid ? (
+      {canWrite ? (
         <form className="thread-composer" onSubmit={handlePostTopLevel}>
-          {user.role === 'guest' && (
-            <div className="guest-nickname-row">
-              <label htmlFor="guest-comment-name">Guest nickname</label>
-              <input
-                id="guest-comment-name"
-                type="text"
-                minLength={2}
-                maxLength={40}
-                value={guestName}
-                onChange={(event) => persistGuestName(event.target.value)}
-                placeholder="Guest Explorer"
-                required
-              />
-            </div>
-          )}
           <div className="label-row">
             <label htmlFor="new-comment-body">Add to the discussion</label>
             <span>
@@ -328,7 +299,7 @@ export function DiscussionTab({
           />
           <div className="composer-actions">
             <span className="composer-role-hint">
-              Posting as <strong>{user.role === 'guest' ? guestName.trim() || 'Guest Explorer' : user.name}</strong>{' '}
+              Posting as <strong>{user.name}</strong>{' '}
               <span className={`role-pill role-${user.role}`}>{roleLabel(user.role)}</span>
             </span>
             <button
@@ -346,14 +317,36 @@ export function DiscussionTab({
         </form>
       ) : (
         <div className="auth-prompt-card">
-          <p>Join the conversation — even Guests can post comments and replies.</p>
-          <button
-            type="button"
-            className="accent-button"
-            onClick={() => onRequireAuth?.('Continue as a Guest or sign in to join discussions.')}
-          >
-            Sign in or continue as Guest
-          </button>
+          <p className="auth-prompt-title">Want to join the discussion?</p>
+          <p>
+            Create a free Explorer account to post comments and replies, save your favorite legends,
+            rate stories, and share local myths on the map.
+          </p>
+          <div className="auth-prompt-actions">
+            <button
+              type="button"
+              className="accent-button"
+              onClick={() =>
+                onRequireAuth?.(
+                  'Create a free Explorer account to join creature discussions, save favorites, rate legends, and share local myths.',
+                  'register'
+                )
+              }
+            >
+              Create Explorer account
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onRequireAuth?.(
+                  'Sign in to your Explorer account to post comments and replies.',
+                  'signin'
+                )
+              }
+            >
+              Sign in
+            </button>
+          </div>
         </div>
       )}
 
@@ -373,7 +366,7 @@ export function DiscussionTab({
         <div className="comment-list">
           {comments.map((comment) => {
             const replies = repliesByParent[comment.id] || [];
-            const isAuthor = Boolean(user?.uid && comment.authorUid === user.uid);
+            const isAuthor = Boolean(canWrite && comment.authorUid === user.uid);
             const isEditing = editingId === comment.id;
 
             return (
@@ -422,18 +415,23 @@ export function DiscussionTab({
                 )}
 
                 <div className="comment-actions">
-                  {user?.uid && (
-                    <button
-                      type="button"
-                      className="link-action"
-                      onClick={() => {
-                        setReplyTargetId(replyTargetId === comment.id ? null : comment.id);
-                        setReplyBody('');
-                      }}
-                    >
-                      {replyTargetId === comment.id ? 'Cancel reply' : 'Reply'}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="link-action"
+                    onClick={() => {
+                      if (!canWrite) {
+                        onRequireAuth?.(
+                          `Create a free Explorer account or sign in to reply to ${comment.authorName} and join the discussion.`,
+                          'register'
+                        );
+                        return;
+                      }
+                      setReplyTargetId(replyTargetId === comment.id ? null : comment.id);
+                      setReplyBody('');
+                    }}
+                  >
+                    {canWrite && replyTargetId === comment.id ? 'Cancel reply' : 'Reply'}
+                  </button>
                   {isAuthor && !isEditing && (
                     <button
                       type="button"
@@ -466,7 +464,7 @@ export function DiscussionTab({
                   )}
                 </div>
 
-                {replyTargetId === comment.id && (
+                {canWrite && replyTargetId === comment.id && (
                   <form
                     className="reply-composer"
                     onSubmit={(e) => handlePostReply(e, comment.id)}
@@ -510,7 +508,7 @@ export function DiscussionTab({
                 {replies.length > 0 && (
                   <div className="reply-list" aria-label="Replies">
                     {replies.map((reply) => {
-                      const isReplyAuthor = Boolean(user?.uid && reply.authorUid === user.uid);
+                      const isReplyAuthor = Boolean(canWrite && reply.authorUid === user.uid);
                       const isReplyEditing = editingId === reply.id;
                       return (
                         <div key={reply.id} className="reply-card">

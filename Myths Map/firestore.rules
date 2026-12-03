@@ -136,13 +136,12 @@ service cloud.firestore {
       match /comments/{commentId} {
         allow read: if true;
 
-        allow create: if isSignedIn()
+        allow create: if isRegisteredUser()
           && request.resource.data.storyId == storyId
           && request.resource.data.authorUid == request.auth.uid
           && (
-            (isAnonymous() && request.resource.data.authorRole == 'guest')
-            || (isAdmin() && request.resource.data.authorRole == 'admin')
-            || (isRegisteredUser() && !isAdmin() && request.resource.data.authorRole == 'user')
+            (isAdmin() && request.resource.data.authorRole == 'admin')
+            || (!isAdmin() && request.resource.data.authorRole == 'user')
           )
           && (request.resource.data.pinned == false || isAdmin())
           && request.resource.data.authorName is string
@@ -154,7 +153,7 @@ service cloud.firestore {
           && (request.resource.data.parentId == null || request.resource.data.parentId is string);
 
         allow update: if (
-          isSignedIn()
+          isRegisteredUser()
           && resource.data.authorUid == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'updatedAt'])
           && request.resource.data.body is string
@@ -166,7 +165,7 @@ service cloud.firestore {
           && request.resource.data.pinned is bool
         );
 
-        allow delete: if (isSignedIn() && resource.data.authorUid == request.auth.uid) || isAdmin();
+        allow delete: if (isRegisteredUser() && resource.data.authorUid == request.auth.uid) || isAdmin();
       }
 
       match /reviews/{reviewUid} {

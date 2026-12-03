@@ -23,6 +23,9 @@ const {
 import { isImageUploadEnabled, validateMythImage } from '../src/services/imageUpload.js';
 import {
   firebaseReady,
+  canParticipateInDiscussion,
+  filterAccountsByRole,
+  resolveAccountRole,
   signInAsGuest,
   signInWithEmail,
   registerExplorer,
@@ -47,8 +50,10 @@ import {
 } from '../src/services/externalApis.js';
 import {
   coordinatesLabel,
+  fallbackPhilippineRegion,
   formatAtmosphereSummary,
   kindLabel,
+  locationLabel,
   roleLabel,
   statusLabel,
 } from '../src/utils/format.js';
@@ -60,6 +65,8 @@ test('CREATURES has 17 built-in entries with zero hardcoded image paths', () => 
   for (const creature of CREATURES) {
     assert.ok(creature.id);
     assert.ok(creature.name);
+    assert.ok(typeof creature.region === 'string' && creature.region.trim().length > 0);
+    assert.doesNotMatch(creature.region, /°\s*[NS]|°\s*[EW]/i);
     assert.equal(creature.banner, undefined);
     assert.equal(creature.marker, undefined);
     assert.equal(creature.illustration, undefined);
@@ -139,6 +146,16 @@ test('format helpers and Firebase error formatter produce expected labels', () =
   assert.equal(kindLabel({ type: 'sea' }), 'Sea deity');
   assert.equal(kindLabel({ type: 'land' }), 'Land spirit');
   assert.equal(coordinatesLabel({ lat: 11.35, lng: 122.35 }), '11.350° N, 122.350° E');
+  assert.equal(
+    locationLabel({ region: 'Iloilo City, Western Visayas', lat: 10.72, lng: 122.56 }),
+    'Iloilo City, Western Visayas'
+  );
+  assert.equal(locationLabel({ lat: 12.8, lng: 121.1 }), 'Sablayan, Occidental Mindoro');
+  assert.doesNotMatch(locationLabel({ lat: 12.8, lng: 121.1 }), /°\s*[NS]/i);
+  assert.match(fallbackPhilippineRegion(14.599, 120.984), /Manila/);
+  assert.match(fallbackPhilippineRegion(10.316, 123.885), /Cebu/);
+  assert.match(fallbackPhilippineRegion(7.191, 125.455), /Davao/);
+  assert.equal(fallbackPhilippineRegion(null, null), 'Philippines');
   assert.equal(roleLabel('admin'), 'Admin');
   assert.equal(roleLabel('user'), 'Explorer');
   assert.equal(roleLabel('guest'), 'Guest');
@@ -379,6 +396,50 @@ test('distance field and Firebase config files are valid', async () => {
 
   const rules = await fs.readFile(path.join(rootDir, 'firestore.rules'), 'utf8');
   assert.match(rules, /request\.auth\.token\.email_verified == true/);
+  assert.doesNotMatch(rules, /isAnonymous\(\)\s*&&\s*request\.resource\.data\.authorRole\s*==\s*'guest'/);
+  assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow create:\s*if isRegisteredUser\(\)/);
+  assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow delete:\s*if \(isRegisteredUser\(\)/);
+});
+
+test('canParticipateInDiscussion blocks guests and allows Explorers and Admins', () => {
+  assert.equal(canParticipateInDiscussion(null), false);
+  assert.equal(canParticipateInDiscussion(undefined), false);
+  assert.equal(canParticipateInDiscussion({ uid: 'g1', role: 'guest', isAnonymous: true }), false);
+  assert.equal(canParticipateInDiscussion({ uid: 'g1', role: 'guest', isAnonymous: false }), false);
+  assert.equal(canParticipateInDiscussion({ uid: 'u1', role: 'user', isAnonymous: true }), false);
+  assert.equal(canParticipateInDiscussion({ role: 'user', isAnonymous: false }), false);
+  assert.equal(canParticipateInDiscussion({ uid: 'u1', role: 'user', isAnonymous: false }), true);
+  assert.equal(canParticipateInDiscussion({ uid: 'a1', role: 'admin', isAnonymous: false }), true);
+});
+
+test('resolveAccountRole elevates admins automatically and defaults others to user', () => {
+  assert.equal(resolveAccountRole({ role: 'admin' }), 'admin');
+  assert.equal(resolveAccountRole(null), 'user');
+  assert.equal(resolveAccountRole(undefined), 'user');
+  assert.equal(resolveAccountRole({}), 'user');
+  assert.equal(resolveAccountRole({ role: 'user' }), 'user');
+  assert.equal(resolveAccountRole({ role: 'guest' }), 'user');
+  assert.equal(resolveAccountRole({ role: 'owner' }), 'user');
+});
+
+test('filterAccountsByRole separates Explorers/Guests from Administrators', () => {
+  const sample = [
+    { uid: '1', name: 'Admin One', role: 'admin' },
+    { uid: '2', name: 'Explorer One', role: 'user' },
+    { uid: '3', name: 'Guest Visitor', role: 'guest' },
+  ];
+  assert.deepEqual(
+    filterAccountsByRole(sample, 'all').map((a) => a.uid),
+    ['1', '2', '3']
+  );
+  assert.deepEqual(
+    filterAccountsByRole(sample, 'explorer').map((a) => a.uid),
+    ['2', '3']
+  );
+  assert.deepEqual(
+    filterAccountsByRole(sample, 'admin').map((a) => a.uid),
+    ['1']
+  );
 });
 
 test('unconfigured Firebase rejects writes and has no demo backdoor fallback', async () => {
@@ -430,8 +491,8 @@ test('unconfigured Firebase rejects writes and has no demo backdoor fallback', a
     () =>
       createComment({
         storyId: 'manananggal',
-        user: { uid: 'u1', role: 'guest' },
-        authorName: 'Night Traveler',
+        user: { uid: 'u1', role: 'user', isAnonymous: false, name: 'Lakan Test' },
+        authorName: 'Lakan Test',
         body: 'Heard this story in Antique!',
       }),
     /temporarily unavailable/i

@@ -27,6 +27,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, firebaseReady } from './firebase.js';
+import { fallbackPhilippineRegion } from '../utils/format.js';
 
 export { firebaseReady };
 
@@ -170,8 +171,7 @@ function validateMythInput(input) {
   }
   const type = input.type === 'sea' ? 'sea' : input.type === 'land' ? 'land' : '';
   if (!type) throw new Error('Choose land or sea as the story category.');
-  const region = String(input.region || '').trim();
-  if (region.length > 80) throw new Error('Region must be 80 characters or fewer.');
+  const region = (String(input.region || '').trim() || fallbackPhilippineRegion(lat, lng)).slice(0, 80);
   const source = String(input.source || '').trim();
   if (source.length > 300) throw new Error('Source must be 300 characters or fewer.');
   const imageUrl = validateImageUrl(input.imageUrl);
@@ -249,6 +249,10 @@ function serializeReview(snap) {
 // ===========================================================================
 // Authentication & User Profiles
 // ===========================================================================
+export function resolveAccountRole(profileData) {
+  return profileData?.role === 'admin' ? 'admin' : 'user';
+}
+
 async function loadOrInitUserProfile(firebaseUser) {
   const ref = doc(db, 'users', firebaseUser.uid);
   const snap = await getDoc(ref);
@@ -258,7 +262,7 @@ async function loadOrInitUserProfile(firebaseUser) {
     updateDoc(ref, { lastActiveAt: serverTimestamp() }).catch(() => {});
     return {
       uid: firebaseUser.uid,
-      role: data.role === 'admin' ? 'admin' : 'user',
+      role: resolveAccountRole(data),
       name: data.name || firebaseUser.displayName || 'Explorer',
       email: data.email || firebaseUser.email || '',
       isAnonymous: false,
@@ -362,7 +366,7 @@ export async function signInAsGuest() {
   return pendingGuestSignIn;
 }
 
-export async function signInWithEmail({ email, password, expectedRole }) {
+export async function signInWithEmail({ email, password }) {
   ensureFirebase();
   const cleanEmail = String(email || '').trim();
   if (!cleanEmail || !password) {
@@ -378,17 +382,9 @@ export async function signInWithEmail({ email, password, expectedRole }) {
       err.code = 'auth/email-not-verified';
       throw err;
     }
-    const profile = await loadOrInitUserProfile(credential.user);
-    if (expectedRole === 'admin' && profile.role !== 'admin') {
-      await signOut(auth);
-      throw new Error('This account does not have Administrator privileges.');
-    }
-    return profile;
+    return await loadOrInitUserProfile(credential.user);
   } catch (error) {
-    if (
-      error?.code === 'auth/email-not-verified' ||
-      error?.message === 'This account does not have Administrator privileges.'
-    ) {
+    if (error?.code === 'auth/email-not-verified') {
       throw error;
     }
     throw new Error(formatFirebaseError(error, 'Sign in failed.'));
@@ -646,6 +642,13 @@ export async function deleteMyth(mythId) {
   }
 }
 
+export function filterAccountsByRole(accounts = [], roleFilter = 'all') {
+  if (!Array.isArray(accounts)) return [];
+  if (roleFilter === 'admin') return accounts.filter((a) => a.role === 'admin');
+  if (roleFilter === 'explorer') return accounts.filter((a) => a.role !== 'admin');
+  return accounts;
+}
+
 export async function listAccountsForAdmin(myths = []) {
   ensureFirebase();
   try {
@@ -661,7 +664,7 @@ export async function listAccountsForAdmin(myths = []) {
           uid: docSnap.id,
           name: data.name || 'Explorer',
           email: data.email || '',
-          role: data.role === 'admin' ? 'admin' : 'user',
+          role: data.role === 'admin' ? 'admin' : data.role === 'guest' ? 'guest' : 'user',
           submissions: counts.get(docSnap.id) || 0,
           createdAt: toIso(data.createdAt),
           lastActiveAt: toIso(data.lastActiveAt),
@@ -787,22 +790,24 @@ export async function listStoryComments(storyId, { pageSize = 20, cursor = null 
   }
 }
 
+export function canParticipateInDiscussion(user) {
+  return Boolean(user?.uid && !user.isAnonymous && ['user', 'admin'].includes(user.role));
+}
+
 export async function createComment({ storyId, parentId = null, user, authorName, body }) {
   ensureFirebase();
-  if (!user?.uid) {
-    throw new Error('Sign in or continue as a Guest to join the discussion.');
+  if (!canParticipateInDiscussion(user)) {
+    throw new Error('Sign in as an Explorer or Administrator to post in the discussion.');
   }
   const cleanBody = String(body || '').trim();
   if (cleanBody.length < 1 || cleanBody.length > 1000) {
     throw new Error('Comment must be between 1 and 1,000 characters.');
   }
-  const resolvedName = (
-    user.role === 'guest' ? String(authorName || 'Guest Explorer').trim() || 'Guest Explorer' : user.name || 'Explorer'
-  ).slice(0, 40);
+  const resolvedName = String(user.name || authorName || 'Explorer').trim().slice(0, 40);
   if (resolvedName.length < 2) {
     throw new Error('Display name must be at least 2 characters.');
   }
-  const authorRole = user.role === 'admin' ? 'admin' : user.role === 'user' ? 'user' : 'guest';
+  const authorRole = user.role === 'admin' ? 'admin' : 'user';
   try {
     const ref = await addDoc(collection(db, 'stories', storyId, 'comments'), {
       storyId,
@@ -831,7 +836,7 @@ export async function createComment({ storyId, parentId = null, user, authorName
   } catch (error) {
     throw new Error(
       formatFirebaseError(error, 'Could not post your comment.', {
-        permission: 'Please refresh the page or sign in to post a comment.',
+        permission: 'Please sign in with a verified Explorer or Administrator account to post a comment.',
       })
     );
   }

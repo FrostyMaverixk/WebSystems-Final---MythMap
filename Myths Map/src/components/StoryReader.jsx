@@ -9,8 +9,9 @@ import {
   fetchWikimediaCommonsMedia,
   fetchWikipediaLore,
   getLunarPhase,
+  reverseGeocodeLocation,
 } from '../services/externalApis.js';
-import { coordinatesLabel, formatAtmosphereSummary, kindLabel } from '../utils/format.js';
+import { formatAtmosphereSummary, kindLabel, locationLabel } from '../utils/format.js';
 import { DiscussionTab } from './DiscussionTab.jsx';
 import { ReviewsTab } from './ReviewsTab.jsx';
 
@@ -33,6 +34,7 @@ export function StoryReader({
 }) {
   const [activeTab, setActiveTab] = useState('story');
   const [weather, setWeather] = useState(null);
+  const [resolvedRegion, setResolvedRegion] = useState('');
   const [marine, setMarine] = useState(null);
   const [solar, setSolar] = useState(null);
   const [wikiLore, setWikiLore] = useState(null);
@@ -49,6 +51,7 @@ export function StoryReader({
   useEffect(() => {
     if (!story) {
       setWeather(null);
+      setResolvedRegion('');
       setMarine(null);
       setSolar(null);
       setWikiLore(null);
@@ -65,6 +68,7 @@ export function StoryReader({
 
     setActiveTab('story');
     setWeather(null);
+    setResolvedRegion('');
     setMarine(null);
     setSolar(null);
     setWikiLore(null);
@@ -80,6 +84,12 @@ export function StoryReader({
 
     const controller = new AbortController();
     let active = true;
+
+    if (!story.region) {
+      reverseGeocodeLocation(story.lat, story.lng, { signal: controller.signal }).then((label) => {
+        if (active && label) setResolvedRegion(label);
+      });
+    }
 
     fetchLiveWeather(story.lat, story.lng, { signal: controller.signal }).then((data) => {
       if (!active) return;
@@ -182,8 +192,7 @@ export function StoryReader({
       </p>
       <h2 id="detail-title">{story.title || story.name}</h2>
       <p id="detail-location" className="location-text">
-        {story.region ? `${story.region} · ` : ''}
-        {coordinatesLabel(story)}
+        {story.region || resolvedRegion || locationLabel(story)}
       </p>
 
       {atmosphereSummary && (

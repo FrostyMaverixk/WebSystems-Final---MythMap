@@ -12,7 +12,7 @@ An interactive Philippine folklore atlas built with **React 19**, **Vite**, **Ma
   - **Mapbox Geocoding API v6:** Auto-fills Region when dropping a pin on the Philippine map.
   - **Open-Meteo Weather API:** Live temperature/condition pill, cloud wind-speed scaling, and dusk lighting tint in 3D encounters at night (`Weather data by Open-Meteo.com`, CC BY 4.0).
   - **Wikipedia REST API:** Collapsible Cultural & Regional Context card in the Story Reader.
-- **Per-Creature Discussion Threads & Reviews:** Paginated discussions (20/page + Load more, 1-level replies, Guest nicknames, Admin pin/delete) and categorized 1–5 star Reviews (1 per account per myth, Official Admin Feedback, Admin highlights) plus a 4-status moderation feedback loop (`pending`, `needs_revision`, `approved`, `rejected`) with Edit & Resubmit.
+- **Per-Creature Discussion Threads & Reviews:** Paginated discussions (20/page + Load more, 1-level replies, readable by all and postable by signed-in Explorers and Admins with Admin pin/delete) and categorized 1–5 star Reviews (1 per account per myth, Official Admin Feedback, Admin highlights) plus a 4-status moderation feedback loop (`pending`, `needs_revision`, `approved`, `rejected`) with Edit & Resubmit.
 
 ## Quick Start
 

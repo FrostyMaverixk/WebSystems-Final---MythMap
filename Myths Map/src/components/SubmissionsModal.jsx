@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
 import { listMySubmissions } from '../services/api.js';
 import {
-  coordinatesLabel,
   dateLabel,
   dateTimeLabel,
   kindLabel,
+  locationLabel,
   statusLabel,
 } from '../utils/format.js';
 
@@ -108,10 +108,7 @@ export function SubmissionsModal({ isOpen, user, onEditResubmit, onClose }) {
                     </a>
                   )}
                   <p className="review-story">{myth.story}</p>
-                  <p className="story-meta">
-                    {myth.region ? `${myth.region} · ` : ''}
-                    {coordinatesLabel(myth)}
-                  </p>
+                  <p className="story-meta">{locationLabel(myth)}</p>
                   {myth.source && <p className="story-meta">Source: {myth.source}</p>}
                   {myth.reviewNote && (
                     <p className="review-note">

@@ -40,9 +40,9 @@ export function HelpModal({ isOpen, onClose }) {
             ocean wakes, drifting clouds, and camera pitch on or off.
           </li>
           <li>
-            <strong>Join discussions &amp; reviews.</strong> Everyone — including Guests — can post
-            comments and replies in each creature’s Discussion tab. Signed-in Explorers and Admins
-            can also rate stories and submit categorized feedback in the Reviews tab.
+            <strong>Join discussions &amp; reviews.</strong> Guests can read discussion threads and
+            reviews. Signed-in Explorers and Admins can post comments and replies in the Discussion
+            tab, as well as rate stories and submit categorized feedback in the Reviews tab.
           </li>
           <li>
             <strong>Share &amp; revise myths.</strong> Sign in as an Explorer or Admin, select{' '}
