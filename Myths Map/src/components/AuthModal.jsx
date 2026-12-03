@@ -19,7 +19,9 @@ export function AuthModal({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [needsVerification, setNeedsVerification] = useState(false);
@@ -31,6 +33,7 @@ export function AuthModal({
       setNotice('');
       setNeedsVerification(false);
       setPassword('');
+      setConfirmPassword('');
     }
   }, [isOpen, initialMode, initialMessage]);
 
@@ -44,11 +47,16 @@ export function AuthModal({
     setNeedsVerification(false);
     try {
       if (mode === 'register') {
+        if (password !== confirmPassword) {
+          setError('Passwords do not match.');
+          return;
+        }
         const result = await onRegister({ name: name.trim(), email: email.trim(), password });
         if (result?.verificationRequired) {
           setMode('signin');
           setName('');
           setPassword('');
+          setConfirmPassword('');
           setNotice(
             `Verification email sent to ${result.email}. Click the link in your inbox (check Spam too), then sign in below.`
           );
@@ -58,6 +66,7 @@ export function AuthModal({
         await onSignIn({ email: email.trim(), password });
       }
       setPassword('');
+      setConfirmPassword('');
     } catch (err) {
       setError(err?.message || 'Could not sign you in. Please try again.');
       if (err?.code === 'auth/email-not-verified') {
@@ -122,7 +131,7 @@ export function AuthModal({
           <div className="island island-two" />
           <div className="island island-three" />
           <div className="art-copy">
-            <span>MYTHS MAP</span>
+            <span>Mythika</span>
             <h2>
               Where the islands
               <br />
@@ -176,6 +185,7 @@ export function AuthModal({
                 setError('');
                 setNotice('');
                 setNeedsVerification(false);
+                setConfirmPassword('');
               }}
             >
               Sign In
@@ -188,6 +198,7 @@ export function AuthModal({
                 setError('');
                 setNotice('');
                 setNeedsVerification(false);
+                setConfirmPassword('');
               }}
             >
               Create Account
@@ -238,7 +249,10 @@ export function AuthModal({
                 minLength={mode === 'register' ? 6 : 1}
                 maxLength={256}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (error === 'Passwords do not match.') setError('');
+                }}
               />
               <button
                 id="toggle-password"
@@ -250,6 +264,38 @@ export function AuthModal({
                 {showPassword ? 'Hide' : 'Show'}
               </button>
             </div>
+
+            {mode === 'register' && (
+              <>
+                <label htmlFor="confirm-password">Confirm password</label>
+                <div className="password-field">
+                  <input
+                    id="confirm-password"
+                    name="confirmPassword"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    placeholder="Re-enter your password"
+                    required
+                    minLength={6}
+                    maxLength={256}
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      if (error === 'Passwords do not match.') setError('');
+                    }}
+                  />
+                  <button
+                    id="toggle-confirm-password"
+                    type="button"
+                    aria-label={showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'}
+                    aria-pressed={String(showConfirmPassword)}
+                    onClick={() => setShowConfirmPassword((visible) => !visible)}
+                  >
+                    {showConfirmPassword ? 'Hide' : 'Show'}
+                  </button>
+                </div>
+              </>
+            )}
 
             {notice && (
               <p id="login-notice" className="form-notice" role="status">
