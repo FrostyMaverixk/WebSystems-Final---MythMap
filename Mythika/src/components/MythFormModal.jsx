@@ -340,7 +340,10 @@ export function MythFormModal({
         )}
 
         <form id="submit-form" onSubmit={handleSubmit}>
-          <label htmlFor="myth-title">Story title</label>
+          <div className="label-row">
+            <label htmlFor="myth-title">Story title</label>
+            <span>{title.length.toLocaleString()} / 100</span>
+          </div>
           <input
             id="myth-title"
             required
@@ -353,7 +356,10 @@ export function MythFormModal({
 
           <div className="two-columns">
             <div>
-              <label htmlFor="myth-author">Your name / credit</label>
+              <div className="label-row">
+                <label htmlFor="myth-author">Your name / credit</label>
+                <span>{author.length.toLocaleString()} / 80</span>
+              </div>
               <input
                 id="myth-author"
                 required
@@ -375,11 +381,14 @@ export function MythFormModal({
 
           <div className="label-row">
             <label htmlFor="myth-region">City / Region</label>
-            {pinSyncing ? (
-              <span className="geo-hint">Matching location in the Philippines…</span>
-            ) : (
-              geoLoading && <span className="geo-hint">Detecting city &amp; region…</span>
-            )}
+            <span>
+              {pinSyncing
+                ? 'Matching location in the Philippines… '
+                : geoLoading
+                  ? 'Detecting city & region… '
+                  : ''}
+              {region.length.toLocaleString()} / 80
+            </span>
           </div>
           <input
             id="myth-region"
@@ -407,9 +416,12 @@ export function MythFormModal({
             onChange={(e) => setStory(e.target.value)}
           />
 
-          <label htmlFor="myth-source">
-            Source or attribution <span className="optional">(optional)</span>
-          </label>
+          <div className="label-row">
+            <label htmlFor="myth-source">
+              Source or attribution <span className="optional">(optional)</span>
+            </label>
+            <span>{source.length.toLocaleString()} / 300</span>
+          </div>
           <input
             id="myth-source"
             maxLength={300}

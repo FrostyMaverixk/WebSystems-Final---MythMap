@@ -46,6 +46,9 @@ export function StoryReader({
   const [commentCount, setCommentCount] = useState(0);
   const [reviewSummary, setReviewSummary] = useState({ average: 0, count: 0 });
   const [preloadedReviews, setPreloadedReviews] = useState(null);
+  const [liveDataLoading, setLiveDataLoading] = useState(false);
+  const [liveDataError, setLiveDataError] = useState('');
+  const [liveDataRefresh, setLiveDataRefresh] = useState(0);
 
   // Reset tab and load live weather, marine, solar, Wikipedia, Commons, Open Library, and counts.
   useEffect(() => {
@@ -61,6 +64,8 @@ export function StoryReader({
       setBooks([]);
       setBooksOpen(false);
       setPreloadedReviews(null);
+      setLiveDataLoading(false);
+      setLiveDataError('');
       onWeatherChange?.(null);
       onMarineChange?.(null);
       return undefined;
@@ -80,49 +85,91 @@ export function StoryReader({
     setCommentCount(0);
     setReviewSummary({ average: 0, count: 0 });
     setPreloadedReviews(null);
+    setLiveDataLoading(true);
+    setLiveDataError('');
     onMarineChange?.(null);
 
     const controller = new AbortController();
     let active = true;
+    const externalRequests = [];
 
     if (!story.region) {
-      reverseGeocodeLocation(story.lat, story.lng, { signal: controller.signal }).then((label) => {
-        if (active && label) setResolvedRegion(label);
-      });
+      externalRequests.push(
+        reverseGeocodeLocation(story.lat, story.lng, { signal: controller.signal }).then((label) => {
+          if (active && label) setResolvedRegion(label);
+          return label;
+        })
+      );
     }
 
-    fetchLiveWeather(story.lat, story.lng, { signal: controller.signal }).then((data) => {
-      if (!active) return;
-      setWeather(data);
-      onWeatherChange?.(data);
-    });
+    externalRequests.push(
+      fetchLiveWeather(story.lat, story.lng, { signal: controller.signal }).then((data) => {
+        if (!active) return data;
+        setWeather(data);
+        onWeatherChange?.(data);
+        return data;
+      })
+    );
 
     if (story.type === 'sea') {
-      fetchMarineConditions(story.lat, story.lng, { signal: controller.signal }).then((data) => {
-        if (!active) return;
-        setMarine(data);
-        onMarineChange?.(data);
-      });
+      externalRequests.push(
+        fetchMarineConditions(story.lat, story.lng, { signal: controller.signal }).then((data) => {
+          if (!active) return data;
+          setMarine(data);
+          onMarineChange?.(data);
+          return data;
+        })
+      );
     }
 
-    fetchSunriseSunset(story.lat, story.lng, { signal: controller.signal }).then((data) => {
-      if (!active) return;
-      setSolar(data);
-    });
+    externalRequests.push(
+      fetchSunriseSunset(story.lat, story.lng, { signal: controller.signal }).then((data) => {
+        if (!active) return data;
+        setSolar(data);
+        return data;
+      })
+    );
 
-    fetchWikipediaLore(story, { signal: controller.signal }).then((data) => {
-      if (!active) return;
-      setWikiLore(data);
-    });
+    externalRequests.push(
+      fetchWikipediaLore(story, { signal: controller.signal }).then((data) => {
+        if (!active) return data;
+        setWikiLore(data);
+        return data;
+      })
+    );
 
-    fetchWikimediaCommonsMedia(story, { signal: controller.signal }).then((items) => {
-      if (!active) return;
-      setCommonsMedia(items);
-    });
+    externalRequests.push(
+      fetchWikimediaCommonsMedia(story, { signal: controller.signal }).then((items) => {
+        if (!active) return items;
+        setCommonsMedia(items);
+        return items;
+      })
+    );
 
-    fetchOpenLibraryBooks(story, { signal: controller.signal }).then((items) => {
+    externalRequests.push(
+      fetchOpenLibraryBooks(story, { signal: controller.signal }).then((items) => {
+        if (!active) return items;
+        setBooks(items);
+        return items;
+      })
+    );
+
+    Promise.allSettled(externalRequests).then((results) => {
       if (!active) return;
-      setBooks(items);
+      setLiveDataLoading(false);
+      const hasData = results.some(
+        (result) =>
+          result.status === 'fulfilled' &&
+          result.value &&
+          (!Array.isArray(result.value) || result.value.length > 0)
+      );
+      if (!hasData) {
+        setLiveDataError(
+          typeof navigator !== 'undefined' && !navigator.onLine
+            ? 'Live context is unavailable while offline.'
+            : 'Some live context is temporarily unavailable.'
+        );
+      }
     });
 
     getStoryCommentCount(story.id).then((count) => {
@@ -142,7 +189,7 @@ export function StoryReader({
       active = false;
       controller.abort();
     };
-  }, [story?.id, story?.lat, story?.lng, story?.region, story?.type]);
+  }, [story?.id, story?.lat, story?.lng, story?.region, story?.type, liveDataRefresh]);
 
   const handleCountDelta = useCallback((delta) => {
     setCommentCount((prev) => Math.max(0, prev + delta));
@@ -250,6 +297,23 @@ export function StoryReader({
 
       {activeTab === 'story' && (
         <div id="panel-story" role="tabpanel" aria-labelledby="tab-story">
+          {liveDataLoading && (
+            <p className="live-data-status" role="status" aria-live="polite">
+              Loading live location and cultural context…
+            </p>
+          )}
+          {liveDataError && !liveDataLoading && (
+            <div className="live-data-error" role="alert">
+              <span>{liveDataError}</span>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => setLiveDataRefresh((value) => value + 1)}
+              >
+                Retry live data
+              </button>
+            </div>
+          )}
           {displayImage && (
             <figure id="creature-plate" className="creature-plate">
               <a
