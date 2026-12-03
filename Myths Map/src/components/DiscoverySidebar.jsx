@@ -248,7 +248,7 @@ export function DiscoverySidebar({
             id="help-btn"
             type="button"
             className="help-button"
-            aria-label="How to use Myths Map"
+            aria-label="How to use Mythika"
             onClick={onOpenHelp}
           >
             ?
