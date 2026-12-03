@@ -86,11 +86,7 @@ export function DiscoverySidebar({
               ← Hide
             </button>
           </div>
-          <h1>
-            Every island
-            <br />
-            holds a story.
-          </h1>
+          <h1>Every island holds a story.</h1>
           <p>Meet the guardians, tricksters, and creatures of Philippine folklore.</p>
         </div>
 
@@ -126,7 +122,7 @@ export function DiscoverySidebar({
             </select>
 
             <label
-              className="saved-toggle"
+              className={`saved-toggle${canWrite && savedOnly ? ' is-active' : ''}`}
               title={
                 canWrite
                   ? 'Show the stories you saved'
@@ -136,9 +132,13 @@ export function DiscoverySidebar({
               <input
                 id="saved-filter"
                 type="checkbox"
+                className="sr-only"
                 checked={canWrite && savedOnly}
                 onChange={(event) => onSavedOnlyChange(event.target.checked)}
               />
+              <span className="saved-star" aria-hidden="true">
+                {canWrite && savedOnly ? '★' : '☆'}
+              </span>
               <span>Saved</span>
             </label>
           </div>
