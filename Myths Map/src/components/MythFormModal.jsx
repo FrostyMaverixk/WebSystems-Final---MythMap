@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
-import { reverseGeocodeLocation } from '../services/externalApis.js';
+import {
+  forwardGeocodePhilippineLocation,
+  reverseGeocodeLocation,
+} from '../services/externalApis.js';
 import {
   isImageUploadEnabled,
   uploadMythImage,
@@ -25,6 +28,10 @@ export function MythFormModal({
   const [imageUrl, setImageUrl] = useState('');
 
   const [geoLoading, setGeoLoading] = useState(false);
+  const [pinSyncing, setPinSyncing] = useState(false);
+  const [matchedPlace, setMatchedPlace] = useState('');
+  const [pinLat, setPinLat] = useState(null);
+  const [pinLng, setPinLng] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState('');
@@ -32,12 +39,16 @@ export function MythFormModal({
   const [formError, setFormError] = useState('');
 
   const regionTouchedRef = useRef(false);
+  const lastGeocodedQueryRef = useRef('');
   const uploadAbortRef = useRef(null);
   const fileInputRef = useRef(null);
 
   const isResubmitting = Boolean(editingMyth);
-  const activeLat = isResubmitting ? editingMyth.lat : location?.lat;
-  const activeLng = isResubmitting ? editingMyth.lng : location?.lng;
+  const isEditingPending = editingMyth?.status === 'pending';
+  const initialLat = isResubmitting ? editingMyth.lat : location?.lat;
+  const initialLng = isResubmitting ? editingMyth.lng : location?.lng;
+  const activeLat = Number.isFinite(Number(pinLat)) ? Number(pinLat) : initialLat;
+  const activeLng = Number.isFinite(Number(pinLng)) ? Number(pinLng) : initialLng;
   const uploadEnabled = isImageUploadEnabled();
 
   const containerRef = useModalFocusTrap(isOpen, onCancel);
@@ -50,6 +61,11 @@ export function MythFormModal({
     }
 
     regionTouchedRef.current = false;
+    lastGeocodedQueryRef.current = '';
+    setMatchedPlace('');
+    setPinSyncing(false);
+    setPinLat(Number.isFinite(Number(initialLat)) ? Number(initialLat) : null);
+    setPinLng(Number.isFinite(Number(initialLng)) ? Number(initialLng) : null);
     setFormError('');
     setUploadError('');
     setUploading(false);
@@ -113,7 +129,47 @@ export function MythFormModal({
       controller.abort();
       setGeoLoading(false);
     };
-  }, [isOpen, editingMyth, location?.lat, location?.lng, defaultAuthor]);
+  }, [isOpen, editingMyth, initialLat, initialLng, location?.lat, location?.lng, defaultAuthor]);
+
+  // Move the pinned (lat, lng) to the closest match in the Philippines whenever the user edits City / Region.
+  useEffect(() => {
+    if (!isOpen || !regionTouchedRef.current) return undefined;
+    const trimmed = region.trim();
+    if (trimmed.length < 2) {
+      setMatchedPlace('');
+      setPinSyncing(false);
+      return undefined;
+    }
+    if (lastGeocodedQueryRef.current === trimmed.toLowerCase()) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    setPinSyncing(true);
+    const timer = setTimeout(() => {
+      forwardGeocodePhilippineLocation(trimmed, { signal: controller.signal })
+        .then((match) => {
+          if (controller.signal.aborted) return;
+          if (match) {
+            setPinLat(match.lat);
+            setPinLng(match.lng);
+            setMatchedPlace(match.label);
+          } else {
+            setMatchedPlace('');
+          }
+          lastGeocodedQueryRef.current = trimmed.toLowerCase();
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setPinSyncing(false);
+        });
+    }, 450);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      setPinSyncing(false);
+    };
+  }, [isOpen, region]);
 
   if (!isOpen) return null;
 
@@ -167,16 +223,38 @@ export function MythFormModal({
     setFormError('');
     setSubmitting(true);
     try {
+      let finalLat = Number(activeLat);
+      let finalLng = Number(activeLng);
+      const trimmedRegion = region.trim();
+      if (
+        regionTouchedRef.current &&
+        trimmedRegion.length >= 2 &&
+        lastGeocodedQueryRef.current !== trimmedRegion.toLowerCase()
+      ) {
+        const match = await forwardGeocodePhilippineLocation(trimmedRegion);
+        if (match) {
+          finalLat = match.lat;
+          finalLng = match.lng;
+          setPinLat(match.lat);
+          setPinLng(match.lng);
+          setMatchedPlace(match.label);
+        }
+        lastGeocodedQueryRef.current = trimmedRegion.toLowerCase();
+      }
+      const resolvedRegion = (
+        trimmedRegion || fallbackPhilippineRegion(finalLat, finalLng)
+      ).slice(0, 80);
+
       await onSubmit({
         mythId: editingMyth?.id || null,
         title: title.trim(),
         author: author.trim(),
         type,
-        region: region.trim() || fallbackPhilippineRegion(Number(activeLat), Number(activeLng)),
+        region: resolvedRegion,
         story: story.trim(),
         source: source.trim(),
-        lat: Number(activeLat),
-        lng: Number(activeLng),
+        lat: finalLat,
+        lng: finalLng,
         imageUrl: imageUrl.trim(),
       });
     } catch (err) {
@@ -207,22 +285,38 @@ export function MythFormModal({
         >
           ×
         </button>
-        <p className="eyebrow">{isResubmitting ? 'REVISE YOUR SUBMISSION' : 'ADD YOUR VOICE'}</p>
+        <p className="eyebrow">
+          {isEditingPending
+            ? 'EDIT YOUR SUBMISSION'
+            : isResubmitting
+            ? 'REVISE YOUR SUBMISSION'
+            : 'ADD YOUR VOICE'}
+        </p>
         <h2 id="myth-form-heading">
-          {isResubmitting ? 'Edit & resubmit myth' : 'Share a local myth'}
+          {isEditingPending
+            ? 'Edit pending myth'
+            : isResubmitting
+            ? 'Edit & resubmit myth'
+            : 'Share a local myth'}
         </h2>
         <p className="panel-intro">
-          {isResubmitting
+          {isEditingPending
+            ? 'Update your story details while it is still awaiting administrator review.'
+            : isResubmitting
             ? 'Address the administrator’s notes and resubmit. Your previous feedback timeline will remain attached.'
             : 'Keep a tale alive. Your story will appear on the map after an administrator reviews it.'}
         </p>
 
         <p id="location-label" className="location-label">
-          Pinned near{' '}
-          {region.trim() ||
-            (geoLoading
-              ? 'Detecting city & region…'
-              : fallbackPhilippineRegion(activeLat, activeLng))}
+          {pinSyncing
+            ? 'Finding closest match in the Philippines…'
+            : `Pinned near ${
+                matchedPlace ||
+                region.trim() ||
+                (geoLoading
+                  ? 'Detecting city & region…'
+                  : fallbackPhilippineRegion(activeLat, activeLng))
+              }`}
         </p>
 
         {isResubmitting && editingMyth.reviewNote && (
@@ -267,7 +361,11 @@ export function MythFormModal({
 
           <div className="label-row">
             <label htmlFor="myth-region">City / Region</label>
-            {geoLoading && <span className="geo-hint">Detecting city &amp; region…</span>}
+            {pinSyncing ? (
+              <span className="geo-hint">Matching location in the Philippines…</span>
+            ) : (
+              geoLoading && <span className="geo-hint">Detecting city &amp; region…</span>
+            )}
           </div>
           <input
             id="myth-region"
@@ -376,6 +474,8 @@ export function MythFormModal({
                 ? 'Waiting for image…'
                 : submitting
                 ? 'Submitting…'
+                : isEditingPending
+                ? 'Save changes ↗'
                 : isResubmitting
                 ? 'Resubmit for review ↗'
                 : 'Submit for review ↗'}

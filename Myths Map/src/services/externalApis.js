@@ -1,4 +1,5 @@
 import { MAPBOX_TOKEN } from '../config/appConfig.js';
+import { matchPhilippineLocation } from '../utils/format.js';
 
 const CACHE_PREFIX = 'myths-map-ext:';
 const memoryCache = new Map();
@@ -56,19 +57,10 @@ async function fetchJsonWithTimeout(url, { timeoutMs = 7000, signal, headers } =
 }
 
 // ---------------------------------------------------------------------------
-// 1. Mapbox Geocoding API v6 — Reverse Geocoding (Auto-Fill Region on Pin Drop)
+// 1. Mapbox Geocoding API v6 — Reverse & Forward Geocoding (Philippines)
 // ---------------------------------------------------------------------------
-export async function reverseGeocodeLocation(lat, lng, { signal } = {}) {
-  if (!MAPBOX_TOKEN || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  const key = `geo:${lat.toFixed(3)},${lng.toFixed(3)}`;
-  const cached = readCache(key, SESSION_TTL_MS);
-  if (cached !== undefined) return cached;
-
-  const url = `https://api.mapbox.com/search/geocode/v6/reverse?longitude=${encodeURIComponent(lng)}&latitude=${encodeURIComponent(lat)}&access_token=${encodeURIComponent(MAPBOX_TOKEN)}`;
-  const data = await fetchJsonWithTimeout(url, { timeoutMs: 7000, signal });
-  const props = data?.features?.[0]?.properties;
+function extractMapboxPlaceLabel(props) {
   if (!props) return null;
-
   const ctx = props.context || {};
   const primary =
     ctx.place?.name ||
@@ -85,10 +77,63 @@ export async function reverseGeocodeLocation(lat, lng, { signal } = {}) {
   const parts = [];
   if (primary) parts.push(primary);
   if (secondary && secondary.toLowerCase() !== primary.toLowerCase()) parts.push(secondary);
+  return parts.join(', ').slice(0, 80).trim() || null;
+}
 
-  const label = parts.join(', ').slice(0, 80).trim() || null;
+export async function reverseGeocodeLocation(lat, lng, { signal } = {}) {
+  if (!MAPBOX_TOKEN || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const key = `geo:${lat.toFixed(3)},${lng.toFixed(3)}`;
+  const cached = readCache(key, SESSION_TTL_MS);
+  if (cached !== undefined) return cached;
+
+  const url = `https://api.mapbox.com/search/geocode/v6/reverse?longitude=${encodeURIComponent(lng)}&latitude=${encodeURIComponent(lat)}&access_token=${encodeURIComponent(MAPBOX_TOKEN)}`;
+  const data = await fetchJsonWithTimeout(url, { timeoutMs: 7000, signal });
+  const label = extractMapboxPlaceLabel(data?.features?.[0]?.properties);
   if (label) writeCache(key, label);
   return label;
+}
+
+export async function forwardGeocodePhilippineLocation(query, { signal } = {}) {
+  const cleanQuery = String(query || '').trim();
+  if (cleanQuery.length < 2) return null;
+
+  const key = `fwd:${cleanQuery.toLowerCase()}`;
+  const cached = readCache(key, SESSION_TTL_MS);
+  if (cached !== undefined) return cached;
+
+  if (MAPBOX_TOKEN) {
+    const url = `https://api.mapbox.com/search/geocode/v6/forward?q=${encodeURIComponent(
+      cleanQuery
+    )}&country=PH&bbox=116,4,127,22&limit=1&access_token=${encodeURIComponent(MAPBOX_TOKEN)}`;
+    const data = await fetchJsonWithTimeout(url, { timeoutMs: 7000, signal });
+    const feature = data?.features?.[0];
+    const coords = feature?.geometry?.coordinates || feature?.properties?.coordinates;
+    const rawLng = Array.isArray(coords) ? Number(coords[0]) : Number(coords?.longitude);
+    const rawLat = Array.isArray(coords) ? Number(coords[1]) : Number(coords?.latitude);
+    if (
+      Number.isFinite(rawLat) &&
+      Number.isFinite(rawLng) &&
+      rawLat >= 4 &&
+      rawLat <= 22 &&
+      rawLng >= 116 &&
+      rawLng <= 127
+    ) {
+      const label =
+        extractMapboxPlaceLabel(feature?.properties) ||
+        String(feature?.properties?.name || cleanQuery).slice(0, 80).trim();
+      const result = { lat: rawLat, lng: rawLng, label, source: 'mapbox' };
+      writeCache(key, result);
+      return result;
+    }
+  }
+
+  const fallback = matchPhilippineLocation(cleanQuery);
+  if (fallback) {
+    const result = { ...fallback, source: 'fallback' };
+    writeCache(key, result);
+    return result;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------

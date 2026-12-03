@@ -68,7 +68,7 @@ export default function App() {
   const [mapReady, setMapReady] = useState(false);
   const [placingPin, setPlacingPin] = useState(false);
   const [statusOverride, setStatusOverride] = useState('');
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeWeather, setActiveWeather] = useState(null);
   const [activeMarine, setActiveMarine] = useState(null);
 
@@ -215,14 +215,16 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (event) => {
-      if (event.key !== 'Escape' || anyModalOpen) return;
+      if (event.key !== 'Escape' || anyModalOpen || document.querySelector('[aria-modal="true"]')) {
+        return;
+      }
       if (placingPin) {
         setPlacingPin(false);
         setStatusOverride('');
       } else if (selectedId) {
         setSelectedId(null);
       } else if (window.innerWidth <= 760) {
-        setMobileSidebarOpen(false);
+        setSidebarOpen(false);
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -249,7 +251,7 @@ export default function App() {
       } else {
         setSelectedId(story.id);
       }
-      if (window.innerWidth <= 760) setMobileSidebarOpen(false);
+      if (window.innerWidth <= 760) setSidebarOpen(false);
     },
     [selectedId]
   );
@@ -438,7 +440,7 @@ export default function App() {
     }
     setPlacingPin(true);
     setSelectedId(null);
-    setMobileSidebarOpen(false);
+    setSidebarOpen(false);
     setStatusOverride('Choose a location in the Philippines on the map. Press Escape to cancel.');
     showToast('Click or tap the map to choose your story’s location.');
   };
@@ -460,9 +462,14 @@ export default function App() {
 
   const handleSubmitMyth = async (formData) => {
     if (formData.mythId) {
+      const wasPending = mythFormState.editingMyth?.status === 'pending';
       await resubmitMyth(formData.mythId, user, formData);
       setMythFormState({ open: false, location: null, editingMyth: null });
-      showToast('Your revised story was resubmitted for administrator review.');
+      showToast(
+        wasPending
+          ? 'Your pending story was updated.'
+          : 'Your revised story was resubmitted for administrator review.'
+      );
       setSubmissionsOpen(true);
     } else {
       await submitMyth(user, formData);
@@ -491,6 +498,7 @@ export default function App() {
         filteredIds={filteredIds}
         highQuality={highQuality}
         placingPin={placingPin}
+        sidebarOpen={sidebarOpen}
         canWrite={canWrite}
         windSpeed={activeWeather?.windSpeed ?? null}
         waveHeight={activeMarine?.waveHeight ?? null}
@@ -523,13 +531,13 @@ export default function App() {
           searchQuery={searchQuery}
           typeFilter={typeFilter}
           savedOnly={savedOnly}
-          mobileOpen={mobileSidebarOpen}
+          isOpen={sidebarOpen}
           dataError={dataError}
           onSearchChange={setSearchQuery}
           onTypeFilterChange={setTypeFilter}
           onSavedOnlyChange={handleSavedOnlyChange}
           onSelectStory={handleSelectStory}
-          onToggleMobile={() => setMobileSidebarOpen((open) => !open)}
+          onToggleOpen={() => setSidebarOpen((open) => !open)}
           onRetryData={refreshCommunityMyths}
           onOpenHelp={() => setHelpOpen(true)}
         />

@@ -1,4 +1,7 @@
-import { kindLabel } from '../utils/format.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { kindLabel, paginateItems } from '../utils/format.js';
+
+const STORIES_PER_PAGE = 10;
 
 export function DiscoverySidebar({
   stories,
@@ -9,36 +12,80 @@ export function DiscoverySidebar({
   searchQuery,
   typeFilter,
   savedOnly,
-  mobileOpen,
+  isOpen = true,
   dataError,
   onSearchChange,
   onTypeFilterChange,
   onSavedOnlyChange,
   onSelectStory,
-  onToggleMobile,
+  onToggleOpen,
   onRetryData,
   onOpenHelp,
 }) {
+  const [page, setPage] = useState(1);
+  const listRef = useRef(null);
+
+  // Reset to page 1 when search/filters change.
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, typeFilter, savedOnly]);
+
+  // Keep the active story visible in the paginated list when selected from the map.
+  useEffect(() => {
+    if (!selectedId) return;
+    const index = stories.findIndex((s) => s.id === selectedId);
+    if (index !== -1) {
+      setPage(Math.floor(index / STORIES_PER_PAGE) + 1);
+    }
+  }, [selectedId, stories]);
+
+  const paginated = useMemo(
+    () => paginateItems(stories, page, STORIES_PER_PAGE),
+    [stories, page]
+  );
+
+  const goToPage = (nextPage) => {
+    const clamped = Math.min(paginated.totalPages, Math.max(1, nextPage));
+    setPage(clamped);
+    listRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <>
-      <button
-        id="sidebar-toggle"
-        className="mobile-discover"
-        type="button"
-        aria-controls="discovery-panel"
-        aria-expanded={String(mobileOpen)}
-        onClick={onToggleMobile}
-      >
-        Explore stories
-      </button>
+      {!isOpen && (
+        <button
+          id="sidebar-toggle"
+          className="sidebar-reopen-btn"
+          type="button"
+          aria-controls="discovery-panel"
+          aria-expanded="false"
+          onClick={onToggleOpen}
+        >
+          ✧ Story atlas →
+        </button>
+      )}
 
       <aside
         id="discovery-panel"
-        className={`discovery-panel${mobileOpen ? ' mobile-open' : ''}`}
+        className={`discovery-panel${isOpen ? '' : ' is-hidden'}`}
         aria-label="Discover stories"
       >
         <div className="sidebar-intro">
-          <p className="eyebrow">THE STORY ATLAS</p>
+          <div className="sidebar-intro-top">
+            <p className="eyebrow">THE STORY ATLAS</p>
+            <button
+              id="hide-sidebar"
+              type="button"
+              className="sidebar-hide-btn"
+              aria-controls="discovery-panel"
+              aria-expanded={String(isOpen)}
+              aria-label="Hide story atlas"
+              title="Hide story atlas"
+              onClick={onToggleOpen}
+            >
+              ← Hide
+            </button>
+          </div>
           <h1>
             Every island
             <br />
@@ -117,13 +164,13 @@ export function DiscoverySidebar({
           )}
         </div>
 
-        <div id="story-list" className="story-list" aria-label="Stories">
-          {stories.length === 0 ? (
+        <div id="story-list" ref={listRef} className="story-list" aria-label="Stories">
+          {paginated.totalItems === 0 ? (
             <p className="empty-state">
               No stories match. Try another search or change your filters.
             </p>
           ) : (
-            stories.map((myth) => {
+            paginated.items.map((myth) => {
               const isSaved = bookmarks.has(myth.id);
               const isSelected = selectedId === myth.id;
               const excerpt =
@@ -164,6 +211,33 @@ export function DiscoverySidebar({
             })
           )}
         </div>
+
+        {paginated.totalItems > 0 && (
+          <nav className="sidebar-pagination" aria-label="Story atlas pagination">
+            <button
+              type="button"
+              aria-label="Previous stories page"
+              disabled={paginated.page <= 1}
+              onClick={() => goToPage(paginated.page - 1)}
+            >
+              ←
+            </button>
+            <span className="sidebar-page-label">
+              Page {paginated.page} of {paginated.totalPages}{' '}
+              <small>
+                ({paginated.startIndex + 1}–{paginated.endIndex})
+              </small>
+            </span>
+            <button
+              type="button"
+              aria-label="Next stories page"
+              disabled={paginated.page >= paginated.totalPages}
+              onClick={() => goToPage(paginated.page + 1)}
+            >
+              →
+            </button>
+          </nav>
+        )}
 
         <div className="sidebar-footer">
           <span className="live-dot" />

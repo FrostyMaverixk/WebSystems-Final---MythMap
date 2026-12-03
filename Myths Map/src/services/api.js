@@ -551,6 +551,10 @@ export async function submitMyth(user, data) {
   }
 }
 
+export function canEditSubmission(myth) {
+  return Boolean(myth && ['pending', 'needs_revision', 'rejected'].includes(myth.status));
+}
+
 export async function resubmitMyth(mythId, user, data) {
   ensureFirebase();
   if (!user || user.isAnonymous || !['user', 'admin'].includes(user.role)) {
@@ -566,8 +570,8 @@ export async function resubmitMyth(mythId, user, data) {
     return { id: mythId, ...payload, status: 'pending' };
   } catch (error) {
     throw new Error(
-      formatFirebaseError(error, 'Could not resubmit your story.', {
-        permission: 'Only the original author can edit and resubmit this story after revisions are requested.',
+      formatFirebaseError(error, 'Could not update your story.', {
+        permission: 'Only the original author can edit this story before it is approved.',
       })
     );
   }

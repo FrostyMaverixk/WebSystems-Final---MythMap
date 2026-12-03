@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useConfirm } from './ConfirmModal.jsx';
 import {
   REVIEW_CATEGORIES,
   deleteReview,
@@ -44,6 +45,7 @@ export function ReviewsTab({
 
   const canWrite = Boolean(user && !user.isAnonymous && ['user', 'admin'].includes(user.role));
   const isAdmin = user?.role === 'admin';
+  const confirm = useConfirm();
 
   const loadReviews = useCallback(async () => {
     if (!storyId || !firebaseReady) {
@@ -148,8 +150,15 @@ export function ReviewsTab({
   };
 
   const handleDelete = async (review) => {
-    const label = review.authorUid === user?.uid ? 'Delete your review?' : `Remove review by ${review.authorName}?`;
-    if (!window.confirm(label)) return;
+    const isOwn = review.authorUid === user?.uid;
+    const label = isOwn ? 'Delete your review?' : `Remove review by ${review.authorName}?`;
+    const accepted = await confirm({
+      title: isOwn ? 'Delete review' : 'Remove review',
+      message: label,
+      confirmLabel: isOwn ? 'Delete' : 'Remove',
+      danger: true,
+    });
+    if (!accepted) return;
     try {
       await deleteReview({ storyId, reviewUid: review.authorUid });
       updateList(reviews.filter((r) => r.authorUid !== review.authorUid));

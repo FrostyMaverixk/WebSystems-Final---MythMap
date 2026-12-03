@@ -3,12 +3,16 @@ import { useEffect, useRef } from 'react';
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]';
 
+const activeTrapStack = [];
+
 export function useModalFocusTrap(isOpen, onClose, { allowEscape = true } = {}) {
   const containerRef = useRef(null);
   const restoreRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return undefined;
+    const token = Symbol('modal-trap');
+    activeTrapStack.push(token);
     restoreRef.current = document.activeElement;
 
     const rafId = requestAnimationFrame(() => {
@@ -19,6 +23,7 @@ export function useModalFocusTrap(isOpen, onClose, { allowEscape = true } = {}) 
     });
 
     const onKeyDown = (event) => {
+      if (activeTrapStack[activeTrapStack.length - 1] !== token) return;
       const container = containerRef.current;
       if (!container) return;
 
@@ -47,6 +52,8 @@ export function useModalFocusTrap(isOpen, onClose, { allowEscape = true } = {}) 
 
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      const idx = activeTrapStack.lastIndexOf(token);
+      if (idx !== -1) activeTrapStack.splice(idx, 1);
       cancelAnimationFrame(rafId);
       document.removeEventListener('keydown', onKeyDown);
       const prev = restoreRef.current;

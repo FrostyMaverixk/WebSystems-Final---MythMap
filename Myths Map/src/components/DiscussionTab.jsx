@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useConfirm } from './ConfirmModal.jsx';
 import {
   canParticipateInDiscussion,
   createComment,
@@ -45,6 +46,7 @@ export function DiscussionTab({
 
   const canWrite = canParticipateInDiscussion(user);
   const isAdmin = Boolean(canWrite && user?.role === 'admin');
+  const confirm = useConfirm();
 
   // Cooldown countdown timer
   useEffect(() => {
@@ -234,7 +236,13 @@ export function DiscussionTab({
     const prompt = isTopLevel && childCount > 0 && isAdmin
       ? `Delete this comment and its ${childCount} ${childCount === 1 ? 'reply' : 'replies'}?`
       : 'Delete this comment?';
-    if (!window.confirm(prompt)) return;
+    const accepted = await confirm({
+      title: 'Delete comment',
+      message: prompt,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!accepted) return;
 
     try {
       await deleteComment({

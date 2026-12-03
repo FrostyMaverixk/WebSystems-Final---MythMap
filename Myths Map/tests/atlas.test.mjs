@@ -23,6 +23,7 @@ const {
 import { isImageUploadEnabled, validateMythImage } from '../src/services/imageUpload.js';
 import {
   firebaseReady,
+  canEditSubmission,
   canParticipateInDiscussion,
   filterAccountsByRole,
   resolveAccountRole,
@@ -46,16 +47,21 @@ import {
   fetchSunriseSunset,
   fetchWikimediaCommonsMedia,
   fetchWikipediaLore,
+  forwardGeocodePhilippineLocation,
   getLunarPhase,
 } from '../src/services/externalApis.js';
 import {
   coordinatesLabel,
   fallbackPhilippineRegion,
+  filterSubmissionsByDate,
   formatAtmosphereSummary,
   kindLabel,
   locationLabel,
+  matchPhilippineLocation,
+  paginateItems,
   roleLabel,
   statusLabel,
+  toLocalDateKey,
 } from '../src/utils/format.js';
 
 const rootDir = fileURLToPath(new URL('../', import.meta.url));
@@ -156,6 +162,23 @@ test('format helpers and Firebase error formatter produce expected labels', () =
   assert.match(fallbackPhilippineRegion(10.316, 123.885), /Cebu/);
   assert.match(fallbackPhilippineRegion(7.191, 125.455), /Davao/);
   assert.equal(fallbackPhilippineRegion(null, null), 'Philippines');
+
+  const baguio = matchPhilippineLocation('Baguio');
+  assert.equal(baguio?.label, 'Baguio, Benguet');
+  assert.ok(baguio.lat >= 4 && baguio.lat <= 22 && baguio.lng >= 116 && baguio.lng <= 127);
+
+  const cebu = matchPhilippineLocation('Cebu');
+  assert.equal(cebu?.label, 'Cebu City, Central Visayas');
+
+  const siargao = matchPhilippineLocation('Siargao');
+  assert.equal(siargao?.label, 'Siargao, Surigao del Norte');
+
+  const typoIloilo = matchPhilippineLocation('Ilolo');
+  assert.equal(typoIloilo?.label, 'Iloilo City, Western Visayas');
+
+  assert.equal(matchPhilippineLocation(''), null);
+  assert.equal(matchPhilippineLocation('a'), null);
+
   assert.equal(roleLabel('admin'), 'Admin');
   assert.equal(roleLabel('user'), 'Explorer');
   assert.equal(roleLabel('guest'), 'Guest');
@@ -377,6 +400,15 @@ test('externalApis gracefully caches Open-Meteo weather and Wikipedia lore with 
     });
     assert.equal(unknownCommunity, null);
     assert.equal(calls, callsBeforeSkippedWiki);
+
+    const resolvedBacolod = await forwardGeocodePhilippineLocation('Bacolod');
+    assert.equal(resolvedBacolod?.label, 'Bacolod, Negros Occidental');
+    assert.ok(
+      resolvedBacolod.lat >= 4 &&
+        resolvedBacolod.lat <= 22 &&
+        resolvedBacolod.lng >= 116 &&
+        resolvedBacolod.lng <= 127
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -399,6 +431,16 @@ test('distance field and Firebase config files are valid', async () => {
   assert.doesNotMatch(rules, /isAnonymous\(\)\s*&&\s*request\.resource\.data\.authorRole\s*==\s*'guest'/);
   assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow create:\s*if isRegisteredUser\(\)/);
   assert.match(rules, /match \/comments\/\{commentId\}[\s\S]*?allow delete:\s*if \(isRegisteredUser\(\)/);
+  assert.match(rules, /resource\.data\.status in \['pending', 'needs_revision', 'rejected'\]/);
+});
+
+test('canEditSubmission allows pending, needs_revision, and rejected myths but blocks approved ones', () => {
+  assert.equal(canEditSubmission({ status: 'pending' }), true);
+  assert.equal(canEditSubmission({ status: 'needs_revision' }), true);
+  assert.equal(canEditSubmission({ status: 'rejected' }), true);
+  assert.equal(canEditSubmission({ status: 'approved' }), false);
+  assert.equal(canEditSubmission(null), false);
+  assert.equal(canEditSubmission({}), false);
 });
 
 test('canParticipateInDiscussion blocks guests and allows Explorers and Admins', () => {
@@ -440,6 +482,85 @@ test('filterAccountsByRole separates Explorers/Guests from Administrators', () =
     filterAccountsByRole(sample, 'admin').map((a) => a.uid),
     ['1']
   );
+});
+
+test('all modals and confirmation dialogs are custom centered without browser window.confirm/alert', async () => {
+  const srcRoot = path.join(rootDir, 'src');
+  async function walk(dir) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const files = [];
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) files.push(...(await walk(full)));
+      else if (/\.(js|jsx)$/i.test(entry.name)) files.push(full);
+    }
+    return files;
+  }
+
+  const files = await walk(srcRoot);
+  for (const file of files) {
+    const content = await fs.readFile(file, 'utf8');
+    assert.doesNotMatch(
+      content,
+      /\bwindow\.(confirm|alert|prompt)\s*\(/,
+      `Found browser popup in ${path.relative(rootDir, file)}`
+    );
+  }
+
+  const css = await fs.readFile(path.join(srcRoot, 'styles', 'atlas.css'), 'utf8');
+  assert.match(css, /\.overlay\s*\{[\s\S]*align-items:\s*center[\s\S]*justify-content:\s*center/);
+  assert.match(css, /\.overlay\s*>\s*\.panel[\s\S]*margin:\s*auto/);
+  assert.match(css, /\.confirm-overlay\s*\{/);
+  assert.match(css, /#encounter-view\s*\{[\s\S]*margin:\s*auto/);
+  assert.match(css, /#map\s*\{[^}]*left:\s*0;[^}]*width:\s*100vw/);
+  assert.doesNotMatch(css, /left:\s*(350|374)px/);
+});
+
+test('filterSubmissionsByDate and paginateItems filter date ranges and paginate 10 items cleanly', () => {
+  const mkDate = (y, m, d, hh = 12) => new Date(y, m - 1, d, hh, 0, 0).toISOString();
+  const sample = [
+    { id: 'm1', createdAt: mkDate(2026, 12, 1, 9) },
+    { id: 'm2', createdAt: mkDate(2026, 12, 2, 23) },
+    { id: 'm3', createdAt: mkDate(2026, 12, 5, 14) },
+    { id: 'm4', createdAt: '' },
+  ];
+
+  assert.equal(toLocalDateKey(sample[0].createdAt), '2026-12-01');
+  assert.equal(filterSubmissionsByDate(sample, {}).length, 4);
+  assert.deepEqual(
+    filterSubmissionsByDate(sample, { startDate: '2026-12-01', endDate: '2026-12-02' }).map((m) => m.id),
+    ['m1', 'm2']
+  );
+  assert.deepEqual(
+    filterSubmissionsByDate(sample, { startDate: '2026-12-02', endDate: '2026-12-02' }).map((m) => m.id),
+    ['m2']
+  );
+  assert.deepEqual(
+    filterSubmissionsByDate(sample, { startDate: '2026-12-05', endDate: '2026-12-01' }).map((m) => m.id),
+    ['m1', 'm2', 'm3']
+  );
+  assert.deepEqual(
+    filterSubmissionsByDate(sample, { startDate: '2026-12-02', endDate: '' }).map((m) => m.id),
+    ['m2', 'm3']
+  );
+
+  const many = Array.from({ length: 25 }, (_, i) => ({ id: i + 1 }));
+  const page1 = paginateItems(many, 1, 10);
+  assert.equal(page1.items.length, 10);
+  assert.equal(page1.totalPages, 3);
+  assert.equal(page1.startIndex, 0);
+  assert.equal(page1.endIndex, 10);
+
+  const page3 = paginateItems(many, 3, 10);
+  assert.equal(page3.items.length, 5);
+  assert.equal(page3.items[0].id, 21);
+
+  const clampedHigh = paginateItems(many, 99, 10);
+  assert.equal(clampedHigh.page, 3);
+  assert.equal(clampedHigh.items.length, 5);
+
+  const clampedLow = paginateItems(many, 0, 10);
+  assert.equal(clampedLow.page, 1);
 });
 
 test('unconfigured Firebase rejects writes and has no demo backdoor fallback', async () => {

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
+import { useConfirm } from './ConfirmModal.jsx';
+import { DateRangeCalendar } from './DateRangeCalendar.jsx';
 import {
   deleteAccountProfile,
   deleteMyth,
@@ -11,24 +13,41 @@ import {
 import {
   dateLabel,
   dateTimeLabel,
+  filterSubmissionsByDate,
   kindLabel,
   locationLabel,
+  paginateItems,
   statusLabel,
 } from '../utils/format.js';
+
+const PAGE_SIZE = 10;
+
+function formatCompactRange({ startDate, endDate }) {
+  if (!startDate && !endDate) return '';
+  if (startDate && endDate) return `${dateLabel(startDate)} – ${dateLabel(endDate)}`;
+  return `From ${dateLabel(startDate || endDate)}`;
+}
 
 export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onClose }) {
   const [section, setSection] = useState('stories'); // 'stories' | 'accounts'
   const [myths, setMyths] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [statusFilter, setStatusFilter] = useState('pending');
-  const [ownerFilter, setOwnerFilter] = useState('');
+  const [dateRange, setDateRange] = useState({ startDate: '', endDate: '' });
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [expandedIds, setExpandedIds] = useState(() => new Set());
+  const [submissionsPage, setSubmissionsPage] = useState(1);
+
   const [accountRoleFilter, setAccountRoleFilter] = useState('all');
+  const [accountsPage, setAccountsPage] = useState(1);
+
   const [notes, setNotes] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
 
   const containerRef = useModalFocusTrap(isOpen, onClose);
+  const confirm = useConfirm();
 
   const loadAll = useCallback(async () => {
     if (!isOpen || user?.role !== 'admin') return;
@@ -57,36 +76,44 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
     if (isOpen) {
       setSection('stories');
       setAccountRoleFilter('all');
+      setDateRange({ startDate: '', endDate: '' });
+      setCalendarOpen(false);
+      setExpandedIds(new Set());
+      setSubmissionsPage(1);
+      setAccountsPage(1);
       loadAll();
     }
   }, [isOpen, loadAll]);
 
+  const dateFilteredMyths = useMemo(
+    () => filterSubmissionsByDate(myths, dateRange),
+    [myths, dateRange]
+  );
+
   const counts = useMemo(() => {
     const c = { pending: 0, needs_revision: 0, approved: 0, rejected: 0 };
-    for (const item of myths) {
+    for (const item of dateFilteredMyths) {
       if (Object.hasOwn(c, item.status)) c[item.status]++;
     }
     return c;
-  }, [myths]);
+  }, [dateFilteredMyths]);
 
   const accountById = useMemo(
     () => new Map(accounts.map((a) => [a.uid, a])),
     [accounts]
   );
 
-  const hasRemovedOwners = useMemo(
-    () => myths.some((m) => m.ownerId && !accountById.has(m.ownerId)),
-    [myths, accountById]
-  );
-
   const filteredMyths = useMemo(() => {
-    return myths.filter((myth) => {
+    return dateFilteredMyths.filter((myth) => {
       if (statusFilter !== 'all' && myth.status !== statusFilter) return false;
-      if (!ownerFilter) return true;
-      if (ownerFilter === 'removed') return !accountById.has(myth.ownerId);
-      return myth.ownerId === ownerFilter;
+      return true;
     });
-  }, [myths, statusFilter, ownerFilter, accountById]);
+  }, [dateFilteredMyths, statusFilter]);
+
+  const paginatedMyths = useMemo(
+    () => paginateItems(filteredMyths, submissionsPage, PAGE_SIZE),
+    [filteredMyths, submissionsPage]
+  );
 
   const accountCounts = useMemo(() => {
     let admin = 0;
@@ -103,7 +130,23 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
     [accounts, accountRoleFilter]
   );
 
+  const paginatedAccounts = useMemo(
+    () => paginateItems(filteredAccounts, accountsPage, PAGE_SIZE),
+    [filteredAccounts, accountsPage]
+  );
+
   if (!isOpen) return null;
+
+  const hasDateFilter = Boolean(dateRange.startDate || dateRange.endDate);
+
+  const toggleExpandCard = (id) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const handleDecision = async (myth, nextStatus) => {
     const note = (notes[myth.id] ?? myth.reviewNote ?? '').trim();
@@ -111,6 +154,32 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
       onToast?.('Add a review note explaining what the contributor should revise.');
       return;
     }
+
+    const promptConfig =
+      nextStatus === 'approved'
+        ? {
+            title: 'Approve & publish story',
+            message: `Publish “${myth.title}” on the live atlas so all visitors can read it?`,
+            confirmLabel: 'Approve & publish',
+            danger: false,
+          }
+        : nextStatus === 'needs_revision'
+        ? {
+            title: 'Request revision',
+            message: `Send “${myth.title}” back to the contributor with your revision note?`,
+            confirmLabel: 'Send revision request',
+            danger: false,
+          }
+        : {
+            title: 'Decline submission',
+            message: `Mark “${myth.title}” as declined? The contributor will still see any note you attached.`,
+            confirmLabel: 'Decline submission',
+            danger: true,
+          };
+
+    const accepted = await confirm(promptConfig);
+    if (!accepted) return;
+
     setBusyId(myth.id);
     try {
       await reviewMyth({
@@ -135,13 +204,13 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
   };
 
   const handleDeleteMyth = async (myth) => {
-    if (
-      !window.confirm(
-        `Permanently remove “${myth.title}” from the atlas and submission history?`
-      )
-    ) {
-      return;
-    }
+    const accepted = await confirm({
+      title: 'Remove submission',
+      message: `Permanently remove “${myth.title}” from the atlas and submission history?`,
+      confirmLabel: 'Remove submission',
+      danger: true,
+    });
+    if (!accepted) return;
     setBusyId(myth.id);
     try {
       await deleteMyth(myth.id);
@@ -155,13 +224,13 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
   };
 
   const handleDeleteAccount = async (account) => {
-    if (
-      !window.confirm(
-        `Remove profile record for ${account.name} (${account.email || account.uid})? Their submitted myths will remain preserved for moderation.`
-      )
-    ) {
-      return;
-    }
+    const accepted = await confirm({
+      title: 'Remove account profile',
+      message: `Remove profile record for ${account.name} (${account.email || account.uid})? Their submitted myths will remain preserved for moderation.`,
+      confirmLabel: 'Remove account',
+      danger: true,
+    });
+    if (!accepted) return;
     setBusyId(account.uid);
     try {
       await deleteAccountProfile(account.uid, user.uid);
@@ -241,13 +310,16 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
               </div>
             </div>
 
-            <div className="dashboard-filters">
-              <label>
+            <div className="dashboard-filter-row">
+              <label className="dashboard-status-field">
                 Show submissions
                 <select
                   id="admin-filter"
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setSubmissionsPage(1);
+                  }}
                 >
                   <option value="pending">Awaiting review</option>
                   <option value="needs_revision">Needs revision</option>
@@ -256,25 +328,64 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                   <option value="all">All statuses</option>
                 </select>
               </label>
-              <label>
-                Submitted by
-                <select
-                  id="admin-owner"
-                  value={ownerFilter}
-                  onChange={(e) => setOwnerFilter(e.target.value)}
+
+              <div className="dashboard-date-trigger-wrap">
+                <button
+                  type="button"
+                  id="admin-date-filter-btn"
+                  className={`funnel-filter-btn${hasDateFilter || calendarOpen ? ' is-active' : ''}`}
+                  aria-expanded={String(calendarOpen)}
+                  aria-label="Filter submissions by submitted date range"
+                  title="Filter by submitted date range"
+                  onClick={() => setCalendarOpen((open) => !open)}
                 >
-                  <option value="">All accounts</option>
-                  {accounts.map((account) => (
-                    <option key={account.uid} value={account.uid}>
-                      {account.uid === user?.uid
-                        ? 'My submissions'
-                        : `${account.name}${account.email ? ` · ${account.email}` : ''}`}
-                    </option>
-                  ))}
-                  {hasRemovedOwners && <option value="removed">Removed accounts</option>}
-                </select>
-              </label>
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+                  </svg>
+                  <span>Date filter</span>
+                </button>
+                {hasDateFilter && (
+                  <button
+                    type="button"
+                    className="filter-active-chip"
+                    title="Clear date filter"
+                    onClick={() => {
+                      setDateRange({ startDate: '', endDate: '' });
+                      setSubmissionsPage(1);
+                    }}
+                  >
+                    <span>{formatCompactRange(dateRange)}</span>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {calendarOpen && (
+              <DateRangeCalendar
+                startDate={dateRange.startDate}
+                endDate={dateRange.endDate}
+                onChange={(nextRange) => {
+                  setDateRange(nextRange);
+                  setSubmissionsPage(1);
+                }}
+                onClear={() => {
+                  setDateRange({ startDate: '', endDate: '' });
+                  setSubmissionsPage(1);
+                }}
+                onClose={() => setCalendarOpen(false)}
+              />
+            )}
 
             <div id="pending-list" className="review-list">
               {loading ? (
@@ -286,124 +397,191 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                     Try again
                   </button>
                 </div>
-              ) : filteredMyths.length === 0 ? (
+              ) : paginatedMyths.totalItems === 0 ? (
                 <p className="empty-state">
-                  {statusFilter === 'pending'
+                  {hasDateFilter
+                    ? 'No submissions match this date range and status.'
+                    : statusFilter === 'pending'
                     ? 'All caught up. New stories will appear here for review.'
                     : 'No submissions in this category yet.'}
                 </p>
               ) : (
-                filteredMyths.map((myth) => {
+                paginatedMyths.items.map((myth) => {
                   const owner = accountById.get(myth.ownerId);
                   const isBusy = busyId === myth.id;
                   const noteValue = notes[myth.id] ?? myth.reviewNote ?? '';
+                  const isExpanded = expandedIds.has(myth.id);
 
                   return (
-                    <article key={myth.id} className="review-card">
-                      <div className="story-card-heading">
-                        <h3>{myth.title}</h3>
-                        <span className={`badge ${myth.status}`}>{statusLabel(myth.status)}</span>
-                      </div>
-                      <p className="story-meta">
-                        {myth.author} · {kindLabel(myth)}
-                        {myth.createdAt ? ` · ${dateLabel(myth.createdAt)}` : ''}
-                      </p>
+                    <article
+                      key={myth.id}
+                      className={`review-card review-card-expandable${isExpanded ? ' is-expanded' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className="review-card-toggle"
+                        aria-expanded={String(isExpanded)}
+                        onClick={() => toggleExpandCard(myth.id)}
+                      >
+                        <div className="story-card-heading">
+                          <h3>{myth.title}</h3>
+                          <div className="review-card-badges">
+                            <span className={`badge ${myth.status}`}>{statusLabel(myth.status)}</span>
+                            <span className="review-card-chevron" aria-hidden="true">
+                              {isExpanded ? '▾' : '▸'}
+                            </span>
+                          </div>
+                        </div>
 
-                      {myth.imageUrl && (
-                        <a
-                          className="submission-thumb-link"
-                          href={myth.imageUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Inspect full uploaded image"
-                        >
-                          <img
-                            className="submission-thumb"
-                            src={myth.imageUrl}
-                            alt={`Uploaded preview for ${myth.title}`}
-                          />
-                        </a>
-                      )}
+                        <div className="review-card-summary-grid">
+                          <span>
+                            <strong>Account:</strong> {owner ? owner.name : 'Removed account'}
+                          </span>
+                          <span>
+                            <strong>Place:</strong> {locationLabel(myth)}
+                          </span>
+                          <span>
+                            <strong>Submitted:</strong>{' '}
+                            {myth.createdAt ? dateLabel(myth.createdAt) : 'Unknown date'}
+                          </span>
+                        </div>
+                      </button>
 
-                      <p className="review-story">{myth.story}</p>
-                      <p className="story-meta">{locationLabel(myth)}</p>
-                      {myth.source && <p className="story-meta">Source: {myth.source}</p>}
-                      <p className="story-meta">
-                        {owner
-                          ? `Account · ${owner.name}${owner.email ? ` (${owner.email})` : ''}`
-                          : 'Removed account'}
-                      </p>
+                      {isExpanded && (
+                        <div className="review-card-body">
+                          <p className="story-meta">
+                            {kindLabel(myth)} · Credited to {myth.author || 'Explorer'}
+                            {owner?.email ? ` · ${owner.email}` : ''}
+                            {myth.createdAt ? ` · ${dateTimeLabel(myth.createdAt)}` : ''}
+                          </p>
 
-                      {myth.feedbackHistory?.length > 0 && (
-                        <div className="feedback-history">
-                          <p className="feedback-history-title">Moderation history</p>
-                          <ol className="feedback-timeline">
-                            {myth.feedbackHistory.map((entry, idx) => (
-                              <li key={`${myth.id}-adm-hist-${idx}`}>
-                                <div className="timeline-head">
-                                  <span className={`badge ${entry.status}`}>
-                                    {statusLabel(entry.status)}
-                                  </span>
-                                  <span>{entry.reviewerName || 'Administrator'}</span>
-                                  {entry.createdAt && <time>{dateTimeLabel(entry.createdAt)}</time>}
-                                </div>
-                                {entry.note && <p className="timeline-note">{entry.note}</p>}
-                              </li>
-                            ))}
-                          </ol>
+                          {myth.imageUrl && (
+                            <a
+                              className="submission-thumb-link"
+                              href={myth.imageUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Inspect full uploaded image"
+                            >
+                              <img
+                                className="submission-thumb"
+                                src={myth.imageUrl}
+                                alt={`Uploaded preview for ${myth.title}`}
+                              />
+                            </a>
+                          )}
+
+                          <p className="review-story">{myth.story}</p>
+                          {myth.source && <p className="story-meta">Source: {myth.source}</p>}
+
+                          {myth.feedbackHistory?.length > 0 && (
+                            <div className="feedback-history">
+                              <p className="feedback-history-title">Moderation history</p>
+                              <ol className="feedback-timeline">
+                                {myth.feedbackHistory.map((entry, idx) => (
+                                  <li key={`${myth.id}-adm-hist-${idx}`}>
+                                    <div className="timeline-head">
+                                      <span className={`badge ${entry.status}`}>
+                                        {statusLabel(entry.status)}
+                                      </span>
+                                      <span>{entry.reviewerName || 'Administrator'}</span>
+                                      {entry.createdAt && <time>{dateTimeLabel(entry.createdAt)}</time>}
+                                    </div>
+                                    {entry.note && <p className="timeline-note">{entry.note}</p>}
+                                  </li>
+                                ))}
+                              </ol>
+                            </div>
+                          )}
+
+                          <label className="review-label">
+                            Review note (max 500 chars)
+                            <textarea
+                              rows={2}
+                              maxLength={500}
+                              value={noteValue}
+                              placeholder="Context, requested edits, or reason for the contributor"
+                              onChange={(e) =>
+                                setNotes((prev) => ({ ...prev, [myth.id]: e.target.value }))
+                              }
+                            />
+                          </label>
+
+                          <div className="record-actions">
+                            {myth.status !== 'approved' && (
+                              <button
+                                type="button"
+                                className="accent-button"
+                                disabled={isBusy}
+                                onClick={() => handleDecision(myth, 'approved')}
+                              >
+                                Approve
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleDecision(myth, 'needs_revision')}
+                            >
+                              Request revision
+                            </button>
+                            {myth.status !== 'rejected' && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleDecision(myth, 'rejected')}
+                              >
+                                Reject
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="remove-record"
+                              disabled={isBusy}
+                              onClick={() => handleDeleteMyth(myth)}
+                            >
+                              Remove submission
+                            </button>
+                          </div>
                         </div>
                       )}
-
-                      <label className="review-label">
-                        Review note (max 500 chars)
-                        <textarea
-                          rows={2}
-                          maxLength={500}
-                          value={noteValue}
-                          placeholder="Context, requested edits, or reason for the contributor"
-                          onChange={(e) =>
-                            setNotes((prev) => ({ ...prev, [myth.id]: e.target.value }))
-                          }
-                        />
-                      </label>
-
-                      <div className="record-actions">
-                        <button
-                          type="button"
-                          className="accent-button"
-                          disabled={isBusy || myth.status === 'approved'}
-                          onClick={() => handleDecision(myth, 'approved')}
-                        >
-                          {myth.status === 'approved' ? 'Approved' : 'Approve'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleDecision(myth, 'needs_revision')}
-                        >
-                          Request revision
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy || myth.status === 'rejected'}
-                          onClick={() => handleDecision(myth, 'rejected')}
-                        >
-                          {myth.status === 'rejected' ? 'Rejected' : 'Reject'}
-                        </button>
-                        <button
-                          type="button"
-                          className="remove-record"
-                          disabled={isBusy}
-                          onClick={() => handleDeleteMyth(myth)}
-                        >
-                          Remove submission
-                        </button>
-                      </div>
                     </article>
                   );
                 })
               )}
             </div>
+
+            {paginatedMyths.totalItems > 0 && (
+              <nav className="pagination-bar" aria-label="Submissions pagination">
+                <span className="pagination-info">
+                  Showing {paginatedMyths.startIndex + 1}–{paginatedMyths.endIndex} of{' '}
+                  {paginatedMyths.totalItems}
+                </span>
+                <div className="pagination-controls">
+                  <button
+                    type="button"
+                    aria-label="Previous submissions page"
+                    disabled={paginatedMyths.page <= 1}
+                    onClick={() => setSubmissionsPage(Math.max(1, paginatedMyths.page - 1))}
+                  >
+                    ←
+                  </button>
+                  <span className="pagination-page">
+                    Page {paginatedMyths.page} of {paginatedMyths.totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Next submissions page"
+                    disabled={paginatedMyths.page >= paginatedMyths.totalPages}
+                    onClick={() =>
+                      setSubmissionsPage(Math.min(paginatedMyths.totalPages, paginatedMyths.page + 1))
+                    }
+                  >
+                    →
+                  </button>
+                </div>
+              </nav>
+            )}
           </section>
         ) : (
           <section id="dashboard-accounts" aria-label="Account directory">
@@ -428,7 +606,10 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                 <select
                   id="admin-account-role"
                   value={accountRoleFilter}
-                  onChange={(e) => setAccountRoleFilter(e.target.value)}
+                  onChange={(e) => {
+                    setAccountRoleFilter(e.target.value);
+                    setAccountsPage(1);
+                  }}
                 >
                   <option value="all">All accounts ({accountCounts.total})</option>
                   <option value="explorer">Explorers / Guests ({accountCounts.explorer})</option>
@@ -447,14 +628,14 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                     Try again
                   </button>
                 </div>
-              ) : filteredAccounts.length === 0 ? (
+              ) : paginatedAccounts.totalItems === 0 ? (
                 <p className="empty-state">
                   {accounts.length === 0
                     ? 'No registered accounts found yet.'
                     : 'No accounts in this role category yet.'}
                 </p>
               ) : (
-                filteredAccounts.map((account) => (
+                paginatedAccounts.items.map((account) => (
                   <article key={account.uid} className="review-card">
                     <div className="story-card-heading">
                       <h3>{account.name}</h3>
@@ -492,6 +673,38 @@ export function AdminDashboardModal({ isOpen, user, onDataChanged, onToast, onCl
                 ))
               )}
             </div>
+
+            {paginatedAccounts.totalItems > 0 && (
+              <nav className="pagination-bar" aria-label="Accounts pagination">
+                <span className="pagination-info">
+                  Showing {paginatedAccounts.startIndex + 1}–{paginatedAccounts.endIndex} of{' '}
+                  {paginatedAccounts.totalItems}
+                </span>
+                <div className="pagination-controls">
+                  <button
+                    type="button"
+                    aria-label="Previous accounts page"
+                    disabled={paginatedAccounts.page <= 1}
+                    onClick={() => setAccountsPage(Math.max(1, paginatedAccounts.page - 1))}
+                  >
+                    ←
+                  </button>
+                  <span className="pagination-page">
+                    Page {paginatedAccounts.page} of {paginatedAccounts.totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Next accounts page"
+                    disabled={paginatedAccounts.page >= paginatedAccounts.totalPages}
+                    onClick={() =>
+                      setAccountsPage(Math.min(paginatedAccounts.totalPages, paginatedAccounts.page + 1))
+                    }
+                  >
+                    →
+                  </button>
+                </div>
+              </nav>
+            )}
           </section>
         )}
       </section>

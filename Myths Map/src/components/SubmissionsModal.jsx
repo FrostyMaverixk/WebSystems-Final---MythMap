@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap.js';
-import { listMySubmissions } from '../services/api.js';
+import { canEditSubmission, listMySubmissions } from '../services/api.js';
 import {
   dateLabel,
   dateTimeLabel,
@@ -61,8 +61,8 @@ export function SubmissionsModal({ isOpen, user, onEditResubmit, onClose }) {
         <p className="eyebrow">YOUR CONTRIBUTIONS</p>
         <h2 id="submissions-heading">Stories you’ve shared</h2>
         <p className="panel-intro">
-          Follow your tales from submission to publication, review admin feedback, and revise any
-          submission needing updates.
+          Follow your tales from submission to publication, edit pending stories before approval,
+          and revise any submission with admin feedback.
         </p>
 
         <div id="submissions-list" className="review-list">
@@ -81,8 +81,8 @@ export function SubmissionsModal({ isOpen, user, onEditResubmit, onClose }) {
             </p>
           ) : (
             items.map((myth) => {
-              const canResubmit =
-                myth.status === 'needs_revision' || myth.status === 'rejected';
+              const canEdit = canEditSubmission(myth);
+              const isPending = myth.status === 'pending';
               return (
                 <article key={myth.id} className="review-card">
                   <div className="story-card-heading">
@@ -136,14 +136,14 @@ export function SubmissionsModal({ isOpen, user, onEditResubmit, onClose }) {
                     </div>
                   )}
 
-                  {canResubmit && (
+                  {canEdit && (
                     <div className="record-actions">
                       <button
                         type="button"
                         className="accent-button"
                         onClick={() => onEditResubmit?.(myth)}
                       >
-                        Edit &amp; Resubmit
+                        {isPending ? 'Edit submission' : 'Edit & Resubmit'}
                       </button>
                     </div>
                   )}
