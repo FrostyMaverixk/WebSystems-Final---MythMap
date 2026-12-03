@@ -57,6 +57,9 @@ export default function App() {
   // Stories & filters
   const [communityMyths, setCommunityMyths] = useState([]);
   const [dataError, setDataError] = useState('');
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [savedOnly, setSavedOnly] = useState(false);
@@ -87,6 +90,17 @@ export default function App() {
   }, []);
 
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   // 1. Fetch dynamic built-in gallery manifest on startup
   useEffect(() => {
@@ -489,6 +503,12 @@ export default function App() {
 
   return (
     <>
+      {isOffline && (
+        <div className="offline-banner" role="status" aria-live="polite">
+          You are offline. Built-in stories and local map features remain available; live APIs
+          may reconnect after your connection returns.
+        </div>
+      )}
       <MapCanvas
         ref={mapRef}
         builtinCreatures={builtinCreatures}
