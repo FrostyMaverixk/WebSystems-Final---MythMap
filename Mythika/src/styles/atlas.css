@@ -228,7 +228,7 @@ h1,h2,h3 {
   display:none
 }
 .sidebar-intro {
-  padding:14px 18px 0;
+  padding:12px 16px 10px;
   flex-shrink:0
 }
 .sidebar-intro-top {
@@ -236,12 +236,21 @@ h1,h2,h3 {
   align-items:center;
   justify-content:space-between;
   gap:8px;
-  margin-bottom:6px
+  margin:0
 }
-.sidebar-intro-top .eyebrow {
+.sidebar-title {
+  font-family:'Cormorant Garamond',Georgia,serif;
+  font-size:22px;
+  font-weight:700;
+  line-height:1.1;
   margin:0;
-  font-size:10px;
-  letter-spacing:1.6px
+  color:var(--ink)
+}
+.sidebar-intro-actions {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-shrink:0
 }
 .sidebar-hide-btn {
   padding:4px 10px;
@@ -278,21 +287,8 @@ h1,h2,h3 {
 .sidebar-page-label small {
   color:#7e7b6f
 }
-.sidebar-intro h1 {
-  font-size:26px;
-  line-height:1.12;
-  letter-spacing:-.4px;
-  margin:0 0 4px
-}
-.sidebar-intro>p:last-child {
-  font-size:12px;
-  line-height:1.45;
-  color:var(--muted);
-  margin:0 0 12px;
-  max-width:none
-}
 .discovery-tools {
-  padding:0 18px;
+  padding:0 16px;
   flex-shrink:0
 }
 .search-field {
@@ -343,7 +339,7 @@ input[type=checkbox] {
   display:flex;
   align-items:center;
   gap:10px;
-  margin:8px 0 10px
+  margin:8px 0 8px
 }
 .filter-row select {
   flex:1;
@@ -355,7 +351,8 @@ input[type=checkbox] {
   display:inline-flex;
   align-items:center;
   gap:5px;
-  padding:6px 10px;
+  padding:6px 11px;
+  flex-shrink:0;
   border:1px solid var(--ui-border);
   border-radius:5px;
   background:#fff9;
@@ -370,12 +367,12 @@ input[type=checkbox] {
   background:#efe9d9;
   border-color:#c6bda7
 }
-.saved-toggle:focus-within {
+.saved-toggle:focus-visible {
   outline:2px solid var(--accent);
   outline-offset:2px
 }
 .saved-toggle .saved-star {
-  font-size:15px;
+  font-size:16px;
   line-height:1;
   color:var(--muted)
 }
@@ -392,8 +389,8 @@ input[type=checkbox] {
   justify-content:space-between;
   align-items:center;
   border-top:1px solid var(--line);
-  padding-top:8px;
-  margin-bottom:6px;
+  padding-top:7px;
+  margin-bottom:5px;
   font-size:11px;
   color:var(--muted)
 }
@@ -403,7 +400,7 @@ input[type=checkbox] {
 }
 .story-list {
   overflow-y:auto;
-  min-height:140px;
+  min-height:180px;
   flex:1 1 auto;
   padding:4px 12px 10px;
   scrollbar-width:thin;
@@ -476,22 +473,12 @@ input[type=checkbox] {
 .story-card .badge {
   font-size:8px
 }
-.sidebar-footer {
-  border-top:1px solid var(--line);
-  display:flex;
-  gap:7px;
-  align-items:center;
-  padding:8px 16px;
-  font-size:11px;
-  color:var(--muted);
-  flex-shrink:0
-}
 .help-button {
   border-radius:50%;
   padding:0;
   width:24px;
   height:24px;
-  margin-left:auto;
+  margin-left:0;
   background:transparent;
   font-family:Georgia,serif;
   font-size:12px
@@ -1650,8 +1637,8 @@ textarea {
   .discovery-panel {
     width:380px
   }
-  .sidebar-intro h1 {
-    font-size:28px
+  .sidebar-title {
+    font-size:24px
   }
 }
 @media(max-width:1100px) {
@@ -1687,21 +1674,16 @@ textarea {
     top:86px
   }
   .sidebar-intro {
-    padding:10px 16px 0
+    padding:10px 16px 8px
   }
-  .sidebar-intro h1 {
-    font-size:23px;
-    margin-bottom:2px
-  }
-  .sidebar-intro>p:last-child {
-    font-size:11px;
-    margin-bottom:8px
+  .sidebar-title {
+    font-size:20px
   }
   .discovery-tools {
     padding:0 16px
   }
   .filter-row {
-    margin:6px 0 8px
+    margin:6px 0 6px
   }
   .result-row {
     padding-top:6px;
@@ -1754,18 +1736,10 @@ textarea {
     z-index:18
   }
   .sidebar-intro {
-    padding:12px 16px 0
+    padding:10px 16px 8px
   }
-  .sidebar-intro h1 {
-    font-size:22px
-  }
-  .sidebar-intro>p:last-child {
-    font-size:11px;
-    margin-bottom:10px
-  }
-  .sidebar-intro .eyebrow {
-    font-size:9px!important;
-    margin-bottom:0
+  .sidebar-title {
+    font-size:20px
   }
   .discovery-tools {
     padding:0 16px

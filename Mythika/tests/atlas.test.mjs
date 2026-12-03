@@ -793,6 +793,14 @@ test('all modals and confirmation dialogs are custom centered without browser wi
     appSource,
     /const handleSignOut = async \(\) => \{[\s\S]*await confirm\([\s\S]*signOutUser\(\)/
   );
+
+  const sidebarSource = await fs.readFile(
+    path.join(srcRoot, 'components', 'DiscoverySidebar.jsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(sidebarSource, /Every island holds a story/);
+  assert.doesNotMatch(sidebarSource, /type="checkbox"/);
+  assert.match(sidebarSource, /id="saved-filter"[\s\S]*type="button"/);
 });
 
 test('filterSubmissionsByDate and paginateItems filter date ranges and paginate cleanly', async () => {

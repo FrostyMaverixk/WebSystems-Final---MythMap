@@ -72,22 +72,32 @@ export function DiscoverySidebar({
       >
         <div className="sidebar-intro">
           <div className="sidebar-intro-top">
-            <p className="eyebrow">THE STORY ATLAS</p>
-            <button
-              id="hide-sidebar"
-              type="button"
-              className="sidebar-hide-btn"
-              aria-controls="discovery-panel"
-              aria-expanded={String(isOpen)}
-              aria-label="Hide story atlas"
-              title="Hide story atlas"
-              onClick={onToggleOpen}
-            >
-              ← Hide
-            </button>
+            <h1 className="sidebar-title">The Story Atlas</h1>
+            <div className="sidebar-intro-actions">
+              <button
+                id="help-btn"
+                type="button"
+                className="help-button"
+                aria-label="How to use Mythika"
+                title="How to use Mythika"
+                onClick={onOpenHelp}
+              >
+                ?
+              </button>
+              <button
+                id="hide-sidebar"
+                type="button"
+                className="sidebar-hide-btn"
+                aria-controls="discovery-panel"
+                aria-expanded={String(isOpen)}
+                aria-label="Hide story atlas"
+                title="Hide story atlas"
+                onClick={onToggleOpen}
+              >
+                ← Hide
+              </button>
+            </div>
           </div>
-          <h1>Every island holds a story.</h1>
-          <p>Meet the guardians, tricksters, and creatures of Philippine folklore.</p>
         </div>
 
         <div className="discovery-tools">
@@ -121,31 +131,30 @@ export function DiscoverySidebar({
               <option value="community">Community tales</option>
             </select>
 
-            <label
+            <button
+              id="saved-filter"
+              type="button"
               className={`saved-toggle${canWrite && savedOnly ? ' is-active' : ''}`}
+              aria-pressed={String(Boolean(canWrite && savedOnly))}
               title={
                 canWrite
                   ? 'Show the stories you saved'
                   : 'Sign in to filter your saved stories'
               }
+              onClick={() => onSavedOnlyChange(!(canWrite && savedOnly))}
             >
-              <input
-                id="saved-filter"
-                type="checkbox"
-                className="sr-only"
-                checked={canWrite && savedOnly}
-                onChange={(event) => onSavedOnlyChange(event.target.checked)}
-              />
               <span className="saved-star" aria-hidden="true">
                 {canWrite && savedOnly ? '★' : '☆'}
               </span>
               <span>Saved</span>
-            </label>
+            </button>
           </div>
 
           <div className="result-row">
             <span id="result-count" aria-live="polite">
-              {stories.length} {stories.length === 1 ? 'story' : 'stories'} to discover
+              {stories.length === totalCount
+                ? `${stories.length} ${stories.length === 1 ? 'story' : 'stories'}`
+                : `${stories.length} of ${totalCount} stories`}
             </span>
             <span className="small-ornament" aria-hidden="true">
               ✧
@@ -238,22 +247,6 @@ export function DiscoverySidebar({
             </button>
           </nav>
         )}
-
-        <div className="sidebar-footer">
-          <span className="live-dot" />
-          <span id="status-badge">
-            {totalCount} {totalCount === 1 ? 'story' : 'stories'}
-          </span>
-          <button
-            id="help-btn"
-            type="button"
-            className="help-button"
-            aria-label="How to use Mythika"
-            onClick={onOpenHelp}
-          >
-            ?
-          </button>
-        </div>
       </aside>
     </>
   );
