@@ -25,6 +25,11 @@ export function ConfirmProvider({ children }) {
   const [inputValue, setInputValue] = useState('');
   const [inputError, setInputError] = useState('');
   const resolverRef = useRef(null);
+  const inputValueRef = useRef(inputValue);
+  const requestRef = useRef(request);
+  const reasonInputRef = useRef(null);
+  inputValueRef.current = inputValue;
+  requestRef.current = request;
 
   const dismissPending = useCallback(() => {
     const pending = resolverRef.current;
@@ -37,44 +42,43 @@ export function ConfirmProvider({ children }) {
     }
   }, []);
 
-  const finish = useCallback(
-    (accepted) => {
-      const pending = resolverRef.current;
-      if (!pending) {
-        setRequest(null);
-        return;
-      }
+  const finish = useCallback((accepted) => {
+    const pending = resolverRef.current;
+    if (!pending) {
+      setRequest(null);
+      return;
+    }
 
-      if (pending.mode === 'reason') {
-        if (!accepted) {
-          resolverRef.current = null;
-          setRequest(null);
-          setInputValue('');
-          setInputError('');
-          pending.resolve({ confirmed: false, reason: '' });
-          return;
-        }
-        const trimmed = inputValue.trim();
-        if (request?.required && !trimmed) {
-          setInputError(request.requiredMessage || 'Please provide a reason before continuing.');
-          return;
-        }
+    if (pending.mode === 'reason') {
+      if (!accepted) {
         resolverRef.current = null;
         setRequest(null);
         setInputValue('');
         setInputError('');
-        pending.resolve({ confirmed: true, reason: trimmed });
+        pending.resolve({ confirmed: false, reason: '' });
         return;
       }
-
+      const activeRequest = requestRef.current;
+      const trimmed = inputValueRef.current.trim();
+      if (activeRequest?.required && !trimmed) {
+        setInputError(activeRequest.requiredMessage || 'Please provide a reason before continuing.');
+        reasonInputRef.current?.focus();
+        return;
+      }
       resolverRef.current = null;
       setRequest(null);
       setInputValue('');
       setInputError('');
-      pending.resolve(Boolean(accepted));
-    },
-    [inputValue, request]
-  );
+      pending.resolve({ confirmed: true, reason: trimmed });
+      return;
+    }
+
+    resolverRef.current = null;
+    setRequest(null);
+    setInputValue('');
+    setInputError('');
+    pending.resolve(Boolean(accepted));
+  }, []);
 
   const confirm = useCallback(
     ({
@@ -182,6 +186,8 @@ export function ConfirmProvider({ children }) {
                     {request.inputLabel}
                     <textarea
                       id="confirm-reason-input"
+                      ref={reasonInputRef}
+                      data-autofocus="true"
                       rows={3}
                       maxLength={request.maxLength}
                       value={inputValue}

@@ -8,6 +8,10 @@ const activeTrapStack = [];
 export function useModalFocusTrap(isOpen, onClose, { allowEscape = true } = {}) {
   const containerRef = useRef(null);
   const restoreRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  const allowEscapeRef = useRef(allowEscape);
+  onCloseRef.current = onClose;
+  allowEscapeRef.current = allowEscape;
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -17,9 +21,14 @@ export function useModalFocusTrap(isOpen, onClose, { allowEscape = true } = {}) 
 
     const rafId = requestAnimationFrame(() => {
       const container = containerRef.current;
-      if (!container) return;
-      const first = container.querySelector(FOCUSABLE_SELECTOR);
-      first?.focus();
+      if (!container || container.contains(document.activeElement)) return;
+      const preferred = container.querySelector('[data-autofocus]:not([disabled])');
+      const target =
+        (preferred && preferred.getClientRects().length > 0 ? preferred : null) ||
+        [...container.querySelectorAll(FOCUSABLE_SELECTOR)].find(
+          (node) => !node.disabled && node.getClientRects().length > 0
+        );
+      target?.focus();
     });
 
     const onKeyDown = (event) => {
@@ -27,9 +36,9 @@ export function useModalFocusTrap(isOpen, onClose, { allowEscape = true } = {}) 
       const container = containerRef.current;
       if (!container) return;
 
-      if (event.key === 'Escape' && allowEscape) {
+      if (event.key === 'Escape' && allowEscapeRef.current) {
         event.preventDefault();
-        onClose?.();
+        onCloseRef.current?.();
         return;
       }
 
@@ -61,7 +70,7 @@ export function useModalFocusTrap(isOpen, onClose, { allowEscape = true } = {}) 
         prev.focus();
       }
     };
-  }, [isOpen, onClose, allowEscape]);
+  }, [isOpen]);
 
   return containerRef;
 }

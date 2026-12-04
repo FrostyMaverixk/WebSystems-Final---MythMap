@@ -19,6 +19,104 @@
       "url": "mapbox://mapbox.mapbox-terrain-dem-v1",
       "tileSize": 512,
       "maxzoom": 14
+    },
+    "ph-regions": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": { "name": "Ilocos Region" },
+            "geometry": { "type": "Point", "coordinates": [120.48, 16.95] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Cordillera Administrative Region" },
+            "geometry": { "type": "Point", "coordinates": [121.05, 17.08] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Cagayan Valley" },
+            "geometry": { "type": "Point", "coordinates": [121.82, 17.15] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Central Luzon" },
+            "geometry": { "type": "Point", "coordinates": [120.78, 15.48] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "National Capital Region" },
+            "geometry": { "type": "Point", "coordinates": [121.03, 14.6] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "CALABARZON" },
+            "geometry": { "type": "Point", "coordinates": [121.45, 14.18] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "MIMAROPA" },
+            "geometry": { "type": "Point", "coordinates": [121.1, 12.88] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Bicol Region" },
+            "geometry": { "type": "Point", "coordinates": [123.48, 13.42] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Western Visayas" },
+            "geometry": { "type": "Point", "coordinates": [122.42, 11.18] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Negros Island Region" },
+            "geometry": { "type": "Point", "coordinates": [123.02, 10.12] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Central Visayas" },
+            "geometry": { "type": "Point", "coordinates": [124.02, 10.02] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Eastern Visayas" },
+            "geometry": { "type": "Point", "coordinates": [125.0, 11.42] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Zamboanga Peninsula" },
+            "geometry": { "type": "Point", "coordinates": [122.88, 7.82] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Northern Mindanao" },
+            "geometry": { "type": "Point", "coordinates": [124.85, 8.22] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Davao Region" },
+            "geometry": { "type": "Point", "coordinates": [125.88, 7.35] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "SOCCSKSARGEN" },
+            "geometry": { "type": "Point", "coordinates": [124.88, 6.48] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Caraga" },
+            "geometry": { "type": "Point", "coordinates": [125.78, 8.95] }
+          },
+          {
+            "type": "Feature",
+            "properties": { "name": "Bangsamoro (BARMM)" },
+            "geometry": { "type": "Point", "coordinates": [124.3, 7.28] }
+          }
+        ]
+      }
     }
   },
   "layers": [
@@ -245,11 +343,254 @@
       }
     },
     {
+      "id": "island-label",
+      "type": "symbol",
+      "source": "streets",
+      "source-layer": "natural_label",
+      "minzoom": 7.4,
+      "filter": [
+        "all",
+        [
+          "==",
+          [
+            "get",
+            "class"
+          ],
+          "landform"
+        ],
+        [
+          "match",
+          [
+            "downcase",
+            [
+              "to-string",
+              [
+                "get",
+                "type"
+              ]
+            ]
+          ],
+          [
+            "island",
+            "islands",
+            "islet",
+            "archipelago"
+          ],
+          true,
+          false
+        ],
+        [
+          "within",
+          {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [119.2, 21.4],
+                [119.2, 14.5],
+                [116.5, 9.2],
+                [116.7, 7.5],
+                [118.4, 7.2],
+                [119.0, 4.55],
+                [122.0, 4.55],
+                [125.8, 5.2],
+                [127.0, 7.0],
+                [126.8, 13.0],
+                [123.5, 21.4],
+                [119.2, 21.4]
+              ]
+            ]
+          }
+        ]
+      ],
+      "layout": {
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name_en"
+          ],
+          [
+            "get",
+            "name"
+          ]
+        ],
+        "text-font": [
+          "DIN Offc Pro Italic",
+          "Arial Unicode MS Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          7.4,
+          11,
+          12,
+          14.5
+        ],
+        "text-letter-spacing": 0.08,
+        "text-padding": 5
+      },
+      "paint": {
+        "text-color": "#243b3e",
+        "text-halo-color": "#f7f3e9",
+        "text-halo-width": 1,
+        "text-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          7.4,
+          0,
+          8.1,
+          0.78
+        ]
+      }
+    },
+    {
+      "id": "town-label",
+      "type": "symbol",
+      "source": "streets",
+      "source-layer": "place_label",
+      "minzoom": 9.5,
+      "filter": [
+        "all",
+        [
+          "==",
+          [
+            "get",
+            "class"
+          ],
+          "settlement"
+        ],
+        [
+          "match",
+          [
+            "get",
+            "type"
+          ],
+          [
+            "town",
+            "village"
+          ],
+          true,
+          false
+        ],
+        [
+          "any",
+          [
+            "==",
+            [
+              "get",
+              "iso_3166_1"
+            ],
+            "PH"
+          ],
+          [
+            "all",
+            [
+              "!",
+              [
+                "has",
+                "iso_3166_1"
+              ]
+            ],
+            [
+              "within",
+              {
+                "type": "Polygon",
+                "coordinates": [
+                  [
+                    [119.2, 21.4],
+                    [119.2, 14.5],
+                    [116.5, 9.2],
+                    [116.7, 7.5],
+                    [118.4, 7.2],
+                    [119.0, 4.55],
+                    [122.0, 4.55],
+                    [125.8, 5.2],
+                    [127.0, 7.0],
+                    [126.8, 13.0],
+                    [123.5, 21.4],
+                    [119.2, 21.4]
+                  ]
+                ]
+              }
+            ]
+          ]
+        ]
+      ],
+      "layout": {
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name_en"
+          ],
+          [
+            "get",
+            "name"
+          ]
+        ],
+        "text-font": [
+          "DIN Offc Pro Regular",
+          "Arial Unicode MS Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          9.5,
+          10,
+          13,
+          12.5
+        ],
+        "symbol-sort-key": [
+          "coalesce",
+          [
+            "get",
+            "symbolrank"
+          ],
+          16
+        ],
+        "text-letter-spacing": 0.02,
+        "text-padding": 4
+      },
+      "paint": {
+        "text-color": "#2f474a",
+        "text-halo-color": "#f7f3e9",
+        "text-halo-width": 1.2,
+        "text-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          9.5,
+          0,
+          10.2,
+          0.88
+        ]
+      }
+    },
+    {
       "id": "province-label",
       "type": "symbol",
       "source": "streets",
       "source-layer": "place_label",
-      "minzoom": 7,
+      "minzoom": 7.6,
       "filter": [
         "all",
         [
@@ -293,10 +634,10 @@
           [
             "zoom"
           ],
-          7,
+          7.6,
           11,
           12,
-          15
+          14.5
         ],
         "text-letter-spacing": 0.08,
         "text-padding": 5
@@ -304,15 +645,93 @@
       "paint": {
         "text-color": "#243b3e",
         "text-halo-color": "#f7f3e9",
-        "text-halo-width": 1
+        "text-halo-width": 1.1,
+        "text-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          7.6,
+          0,
+          8.3,
+          0.84
+        ]
       }
     },
     {
-      "id": "island-label",
+      "id": "ph-region-label",
+      "type": "symbol",
+      "source": "ph-regions",
+      "minzoom": 7.2,
+      "layout": {
+        "text-field": [
+          "get",
+          "name"
+        ],
+        "text-transform": "uppercase",
+        "text-font": [
+          "DIN Offc Pro Medium",
+          "Arial Unicode MS Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          7.2,
+          10.5,
+          10,
+          13,
+          13,
+          14
+        ],
+        "text-letter-spacing": 0.14,
+        "text-max-width": 11,
+        "text-variable-anchor": [
+          "center",
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ],
+        "text-radial-offset": 0.4,
+        "text-padding": 6
+      },
+      "paint": {
+        "text-color": "#5c4124",
+        "text-halo-color": "#f7f3e9",
+        "text-halo-width": 1.5,
+        "text-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          7.2,
+          0,
+          7.9,
+          0.9,
+          11.5,
+          0.8,
+          13.5,
+          0.62
+        ]
+      }
+    },
+    {
+      "id": "city-label",
       "type": "symbol",
       "source": "streets",
-      "source-layer": "natural_label",
-      "minzoom": 7,
+      "source-layer": "place_label",
+      "minzoom": 8.0,
       "filter": [
         "all",
         [
@@ -321,28 +740,58 @@
             "get",
             "class"
           ],
-          "landform"
+          "settlement"
         ],
         [
-          "match",
+          "==",
           [
-            "downcase",
+            "get",
+            "type"
+          ],
+          "city"
+        ],
+        [
+          "any",
+          [
+            "==",
             [
-              "to-string",
-              [
-                "get",
-                "type"
-              ]
-            ]
+              "get",
+              "iso_3166_1"
+            ],
+            "PH"
           ],
           [
-            "island",
-            "islands",
-            "islet",
-            "archipelago"
-          ],
-          true,
-          false
+            "all",
+            [
+              "!",
+              [
+                "has",
+                "iso_3166_1"
+              ]
+            ],
+            [
+              "within",
+              {
+                "type": "Polygon",
+                "coordinates": [
+                  [
+                    [119.2, 21.4],
+                    [119.2, 14.5],
+                    [116.5, 9.2],
+                    [116.7, 7.5],
+                    [118.4, 7.2],
+                    [119.0, 4.55],
+                    [122.0, 4.55],
+                    [125.8, 5.2],
+                    [127.0, 7.0],
+                    [126.8, 13.0],
+                    [123.5, 21.4],
+                    [119.2, 21.4]
+                  ]
+                ]
+              }
+            ]
+          ]
         ]
       ],
       "layout": {
@@ -358,7 +807,7 @@
           ]
         ],
         "text-font": [
-          "DIN Offc Pro Italic",
+          "DIN Offc Pro Medium",
           "Arial Unicode MS Regular"
         ],
         "text-size": [
@@ -369,18 +818,79 @@
           [
             "zoom"
           ],
-          7,
-          11,
+          8,
+          [
+            "case",
+            [
+              "<=",
+              [
+                "coalesce",
+                [
+                  "get",
+                  "symbolrank"
+                ],
+                12
+              ],
+              7
+            ],
+            13,
+            11
+          ],
           12,
-          15
+          [
+            "case",
+            [
+              "<=",
+              [
+                "coalesce",
+                [
+                  "get",
+                  "symbolrank"
+                ],
+                12
+              ],
+              7
+            ],
+            16,
+            13.5
+          ]
         ],
-        "text-letter-spacing": 0.08,
-        "text-padding": 5
+        "symbol-sort-key": [
+          "coalesce",
+          [
+            "get",
+            "symbolrank"
+          ],
+          16
+        ],
+        "text-variable-anchor": [
+          "center",
+          "top",
+          "bottom",
+          "left",
+          "right"
+        ],
+        "text-radial-offset": 0.35,
+        "text-letter-spacing": 0.03,
+        "text-padding": 4
       },
       "paint": {
-        "text-color": "#243b3e",
+        "text-color": "#1a2d30",
         "text-halo-color": "#f7f3e9",
-        "text-halo-width": 1
+        "text-halo-width": 1.5,
+        "text-opacity": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          8.0,
+          0,
+          8.7,
+          0.96
+        ]
       }
     }
   ],

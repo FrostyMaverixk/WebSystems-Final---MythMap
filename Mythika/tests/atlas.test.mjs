@@ -1029,3 +1029,69 @@ test('3D encounter environment renders misty fog, light drizzle, thunderstorm, a
 
   for (const tex of env.textures) tex.dispose();
 });
+
+test('modal focus trap preserves typing focus in ConfirmModal reason textarea', async () => {
+  const trapSource = await fs.readFile(
+    path.join(rootDir, 'src', 'hooks', 'useModalFocusTrap.js'),
+    'utf8'
+  );
+  assert.match(trapSource, /\},\s*\[isOpen\]\);/);
+  assert.match(trapSource, /container\.contains\(document\.activeElement\)/);
+  assert.match(trapSource, /data-autofocus/);
+
+  const confirmSource = await fs.readFile(
+    path.join(rootDir, 'src', 'components', 'ConfirmModal.jsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(confirmSource, /\[inputValue,\s*request\]/);
+  assert.match(confirmSource, /id="confirm-reason-input"[\s\S]*data-autofocus/);
+});
+
+test('atlas-style.json defines zoom-gated Philippine region and city labels', async () => {
+  const stylePath = path.join(rootDir, 'public', 'assets', 'atlas-style.json');
+  const style = JSON.parse(await fs.readFile(stylePath, 'utf8'));
+
+  const regionsSource = style.sources['ph-regions'];
+  assert.equal(regionsSource?.type, 'geojson');
+  assert.equal(regionsSource?.data?.type, 'FeatureCollection');
+  assert.equal(regionsSource?.data?.features?.length, 18);
+
+  for (const feature of regionsSource.data.features) {
+    assert.ok(typeof feature.properties?.name === 'string' && feature.properties.name.trim().length > 0);
+    const [lng, lat] = feature.geometry?.coordinates || [];
+    assert.ok(lng >= PH_BOUNDS[0][0] && lng <= PH_BOUNDS[1][0]);
+    assert.ok(lat >= PH_BOUNDS[0][1] && lat <= PH_BOUNDS[1][1]);
+  }
+
+  const labelIds = ['island-label', 'town-label', 'province-label', 'ph-region-label', 'city-label'];
+  const indices = new Map();
+  for (const id of labelIds) {
+    const idx = style.layers.findIndex((layer) => layer.id === id);
+    assert.ok(idx !== -1, `Missing symbol layer ${id}`);
+    indices.set(id, idx);
+    const layer = style.layers[idx];
+    assert.equal(layer.type, 'symbol');
+    assert.ok(layer.minzoom >= 7, `${id} should stay hidden when zoomed far out`);
+    const opacityExpr = layer.paint?.['text-opacity'];
+    assert.ok(Array.isArray(opacityExpr) && opacityExpr[0] === 'interpolate', `${id} needs zoom opacity`);
+    assert.equal(opacityExpr[3], layer.minzoom);
+    assert.equal(opacityExpr[4], 0);
+  }
+
+  const cityLayer = style.layers[indices.get('city-label')];
+  assert.match(JSON.stringify(cityLayer.filter), /"settlement"/);
+  assert.match(JSON.stringify(cityLayer.filter), /"city"/);
+  assert.match(JSON.stringify(cityLayer.filter), /"PH"/);
+  assert.match(JSON.stringify(cityLayer.filter), /"within"/);
+
+  const townLayer = style.layers[indices.get('town-label')];
+  assert.match(JSON.stringify(townLayer.filter), /"settlement"/);
+  assert.match(JSON.stringify(townLayer.filter), /"town"/);
+  assert.match(JSON.stringify(townLayer.filter), /"village"/);
+  assert.match(JSON.stringify(townLayer.filter), /"PH"/);
+
+  assert.ok(indices.get('city-label') > indices.get('island-label'));
+  assert.ok(indices.get('city-label') > indices.get('town-label'));
+  assert.ok(indices.get('ph-region-label') > indices.get('island-label'));
+  assert.ok(indices.get('ph-region-label') > indices.get('town-label'));
+});
