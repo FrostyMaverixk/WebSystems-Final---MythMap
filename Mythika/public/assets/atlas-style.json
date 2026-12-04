@@ -22,6 +22,7 @@
     },
     "ph-regions": {
       "type": "geojson",
+      "buffer": 256,
       "data": {
         "type": "FeatureCollection",
         "features": [
@@ -48,7 +49,7 @@
           {
             "type": "Feature",
             "properties": { "name": "National Capital Region" },
-            "geometry": { "type": "Point", "coordinates": [121.03, 14.6] }
+            "geometry": { "type": "Point", "coordinates": [121.05, 14.74] }
           },
           {
             "type": "Feature",
@@ -78,7 +79,7 @@
           {
             "type": "Feature",
             "properties": { "name": "Central Visayas" },
-            "geometry": { "type": "Point", "coordinates": [124.02, 10.02] }
+            "geometry": { "type": "Point", "coordinates": [124.08, 9.95] }
           },
           {
             "type": "Feature",
@@ -347,7 +348,7 @@
       "type": "symbol",
       "source": "streets",
       "source-layer": "natural_label",
-      "minzoom": 7.4,
+      "minzoom": 6.8,
       "filter": [
         "all",
         [
@@ -426,7 +427,7 @@
           [
             "zoom"
           ],
-          7.4,
+          6.8,
           11,
           12,
           14.5
@@ -446,9 +447,9 @@
           [
             "zoom"
           ],
-          7.4,
+          6.8,
           0,
-          8.1,
+          7.5,
           0.78
         ]
       }
@@ -458,7 +459,7 @@
       "type": "symbol",
       "source": "streets",
       "source-layer": "place_label",
-      "minzoom": 9.5,
+      "minzoom": 8.8,
       "filter": [
         "all",
         [
@@ -483,47 +484,12 @@
           false
         ],
         [
-          "any",
+          "==",
           [
-            "==",
-            [
-              "get",
-              "iso_3166_1"
-            ],
-            "PH"
+            "get",
+            "iso_3166_1"
           ],
-          [
-            "all",
-            [
-              "!",
-              [
-                "has",
-                "iso_3166_1"
-              ]
-            ],
-            [
-              "within",
-              {
-                "type": "Polygon",
-                "coordinates": [
-                  [
-                    [119.2, 21.4],
-                    [119.2, 14.5],
-                    [116.5, 9.2],
-                    [116.7, 7.5],
-                    [118.4, 7.2],
-                    [119.0, 4.55],
-                    [122.0, 4.55],
-                    [125.8, 5.2],
-                    [127.0, 7.0],
-                    [126.8, 13.0],
-                    [123.5, 21.4],
-                    [119.2, 21.4]
-                  ]
-                ]
-              }
-            ]
-          ]
+          "PH"
         ]
       ],
       "layout": {
@@ -550,7 +516,7 @@
           [
             "zoom"
           ],
-          9.5,
+          8.8,
           10,
           13,
           12.5
@@ -578,9 +544,9 @@
           [
             "zoom"
           ],
-          9.5,
+          8.8,
           0,
-          10.2,
+          9.5,
           0.88
         ]
       }
@@ -590,7 +556,7 @@
       "type": "symbol",
       "source": "streets",
       "source-layer": "place_label",
-      "minzoom": 7.6,
+      "minzoom": 6.8,
       "filter": [
         "all",
         [
@@ -634,7 +600,7 @@
           [
             "zoom"
           ],
-          7.6,
+          6.8,
           11,
           12,
           14.5
@@ -654,9 +620,9 @@
           [
             "zoom"
           ],
-          7.6,
+          6.8,
           0,
-          8.3,
+          7.5,
           0.84
         ]
       }
@@ -665,7 +631,7 @@
       "id": "ph-region-label",
       "type": "symbol",
       "source": "ph-regions",
-      "minzoom": 7.2,
+      "minzoom": 6.4,
       "layout": {
         "text-field": [
           "get",
@@ -684,29 +650,22 @@
           [
             "zoom"
           ],
-          7.2,
-          10.5,
-          10,
+          6.4,
+          11,
+          9.5,
+          13.5,
           13,
-          13,
-          14
+          15
         ],
         "text-letter-spacing": 0.14,
         "text-max-width": 11,
-        "text-variable-anchor": [
-          "center",
-          "top",
-          "bottom",
-          "left",
-          "right"
-        ],
-        "text-radial-offset": 0.4,
-        "text-padding": 6
+        "text-allow-overlap": true,
+        "text-ignore-placement": true
       },
       "paint": {
-        "text-color": "#5c4124",
+        "text-color": "#6b451f",
         "text-halo-color": "#f7f3e9",
-        "text-halo-width": 1.5,
+        "text-halo-width": 1.8,
         "text-opacity": [
           "interpolate",
           [
@@ -715,14 +674,14 @@
           [
             "zoom"
           ],
-          7.2,
+          6.4,
           0,
-          7.9,
-          0.9,
-          11.5,
-          0.8,
+          7.0,
+          0.92,
+          11.0,
+          0.82,
           13.5,
-          0.62
+          0.65
         ]
       }
     },
@@ -731,7 +690,7 @@
       "type": "symbol",
       "source": "streets",
       "source-layer": "place_label",
-      "minzoom": 8.0,
+      "minzoom": 7.0,
       "filter": [
         "all",
         [
@@ -751,47 +710,12 @@
           "city"
         ],
         [
-          "any",
+          "==",
           [
-            "==",
-            [
-              "get",
-              "iso_3166_1"
-            ],
-            "PH"
+            "get",
+            "iso_3166_1"
           ],
-          [
-            "all",
-            [
-              "!",
-              [
-                "has",
-                "iso_3166_1"
-              ]
-            ],
-            [
-              "within",
-              {
-                "type": "Polygon",
-                "coordinates": [
-                  [
-                    [119.2, 21.4],
-                    [119.2, 14.5],
-                    [116.5, 9.2],
-                    [116.7, 7.5],
-                    [118.4, 7.2],
-                    [119.0, 4.55],
-                    [122.0, 4.55],
-                    [125.8, 5.2],
-                    [127.0, 7.0],
-                    [126.8, 13.0],
-                    [123.5, 21.4],
-                    [119.2, 21.4]
-                  ]
-                ]
-              }
-            ]
-          ]
+          "PH"
         ]
       ],
       "layout": {
@@ -818,7 +742,7 @@
           [
             "zoom"
           ],
-          8,
+          7.0,
           [
             "case",
             [
@@ -833,8 +757,8 @@
               ],
               7
             ],
-            13,
-            11
+            13.5,
+            11.5
           ],
           12,
           [
@@ -851,8 +775,8 @@
               ],
               7
             ],
-            16,
-            13.5
+            16.5,
+            14
           ]
         ],
         "symbol-sort-key": [
@@ -863,21 +787,13 @@
           ],
           16
         ],
-        "text-variable-anchor": [
-          "center",
-          "top",
-          "bottom",
-          "left",
-          "right"
-        ],
-        "text-radial-offset": 0.35,
         "text-letter-spacing": 0.03,
-        "text-padding": 4
+        "text-padding": 3
       },
       "paint": {
-        "text-color": "#1a2d30",
+        "text-color": "#162629",
         "text-halo-color": "#f7f3e9",
-        "text-halo-width": 1.5,
+        "text-halo-width": 1.8,
         "text-opacity": [
           "interpolate",
           [
@@ -886,9 +802,9 @@
           [
             "zoom"
           ],
-          8.0,
+          7.0,
           0,
-          8.7,
+          7.6,
           0.96
         ]
       }

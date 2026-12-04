@@ -1053,6 +1053,7 @@ test('atlas-style.json defines zoom-gated Philippine region and city labels', as
 
   const regionsSource = style.sources['ph-regions'];
   assert.equal(regionsSource?.type, 'geojson');
+  assert.equal(regionsSource?.buffer, 256);
   assert.equal(regionsSource?.data?.type, 'FeatureCollection');
   assert.equal(regionsSource?.data?.features?.length, 18);
 
@@ -1071,18 +1072,21 @@ test('atlas-style.json defines zoom-gated Philippine region and city labels', as
     indices.set(id, idx);
     const layer = style.layers[idx];
     assert.equal(layer.type, 'symbol');
-    assert.ok(layer.minzoom >= 7, `${id} should stay hidden when zoomed far out`);
+    assert.ok(layer.minzoom >= 6.4, `${id} should stay hidden when zoomed far out`);
     const opacityExpr = layer.paint?.['text-opacity'];
     assert.ok(Array.isArray(opacityExpr) && opacityExpr[0] === 'interpolate', `${id} needs zoom opacity`);
     assert.equal(opacityExpr[3], layer.minzoom);
     assert.equal(opacityExpr[4], 0);
   }
 
+  const regionLayer = style.layers[indices.get('ph-region-label')];
+  assert.equal(regionLayer.layout?.['text-allow-overlap'], true);
+  assert.equal(regionLayer.layout?.['text-ignore-placement'], true);
+
   const cityLayer = style.layers[indices.get('city-label')];
   assert.match(JSON.stringify(cityLayer.filter), /"settlement"/);
   assert.match(JSON.stringify(cityLayer.filter), /"city"/);
   assert.match(JSON.stringify(cityLayer.filter), /"PH"/);
-  assert.match(JSON.stringify(cityLayer.filter), /"within"/);
 
   const townLayer = style.layers[indices.get('town-label')];
   assert.match(JSON.stringify(townLayer.filter), /"settlement"/);
